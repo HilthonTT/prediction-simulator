@@ -13,7 +13,9 @@ Everything here is written from scratch in `src/`, without dependencies. Each se
 - [Measuring the models](#measuring-the-models)
 - [Making up new eggs](#making-up-new-eggs)
 - [The hatchery simulation](#the-hatchery-simulation)
+- [Finding out if care works](#finding-out-if-care-works)
 - [Comparing the rules](#comparing-the-rules)
+- [Trying other assumptions](#trying-other-assumptions)
 - [What this cannot tell you](#what-this-cannot-tell-you)
 
 ## The data
@@ -195,7 +197,7 @@ An effect says what moved the *model*, not what causes an egg to be frail. The o
 
 **Try other scores** asks the model about the same egg with scores you choose.
 
-![An egg that the model gives 81% Frail, with the scores that moved the guess up and down](images/egg.png)
+![An egg that the model gives 80% Frail, with the scores that moved the guess up and down](images/egg.png)
 
 ## Measuring the models
 
@@ -244,7 +246,7 @@ A test trains on real eggs and predicts both kinds. It gets 81.5% of the real te
 
 ## The hatchery simulation
 
-`src/sim/queue.rs`, `src/sim/hatchery.rs`
+`src/sim/queue.rs`, `src/sim/hatchery.rs`, `src/sim/log.rs`
 
 ### Events instead of ticks
 
@@ -261,9 +263,11 @@ This is a **discrete event simulation**. Between two events nothing changes, so 
 
 The time between arrivals is $-\ln(1-u)/r$ for $r$ eggs a day. This makes arrivals independent of each other (a **Poisson process**): some days are busy, others quiet.
 
+Everything that happens goes into a **log**, with its time and its egg. The apps show it while the hatchery runs, and `cargo run -- log` prints it and saves it to `output/log.csv`.
+
 **Keepers** are a limited resource. Each does 10 rounds a day, and eggs wait in line when all are busy. With too few keepers, eggs hatch before their last round, so the model has to work with less.
 
-**Emberwood** heats the nests. One percent goes damp every day. The village delivers fast at 2 coins, the caravan takes 6 days at 1.2 coins. When the wood runs out, nests stay cold.
+**Emberwood** heats the nests. One percent goes damp every day. The village delivers fast at 2 coins, the caravan takes 6 days at 1.2 coins. When the wood runs out, nests stay cold. The keepers order enough for the nests in use, so a rule that leaves nests empty also saves wood.
 
 ### What a warm nest does
 
@@ -272,6 +276,12 @@ A nest only helps an egg that would become frail. After $w$ warm days it thrives
 $$e \cdot \min(1, w / W)$$
 
 with $e = 0.7$ and $W = 5$ by default. After $W$ days the egg makes room for another. Both numbers are assumptions.
+
+Care can also help some eggs more than others. With a spread $s$, the effect depends on the nest bond $b$, from 0 for none to 3 for imprinted:
+
+$$e_b = e + s \cdot \frac{b - \bar b}{3}$$
+
+It stays between 0 and 1. Here $\bar b$ is the average bond of a frail egg, so the average frail egg keeps the effect $e$. The spread is 0 unless you change it.
 
 ### Who gets a nest
 
@@ -283,9 +293,17 @@ with $e = 0.7$ and $W = 5$ by default. After $W$ days the egg makes room for ano
 | Model picks | the highest $P(\text{Frail}) \cdot \min(1, d / W)$, if $P(\text{Frail})$ is at least 40% |
 | Retrained model | the same, with a model that is trained again every 30 days |
 | Learner picks | the same, with the shares of the [neural network](#neural-network) |
-| Perfect knowledge | the same, but it knows which eggs are frail |
+| Worth the wood | the most coins, if a nest should earn more than it costs |
+| Explorer picks | the same, but it has to learn how well care works |
+| Perfect knowledge | the same, but it knows which eggs are frail and how well care works |
 
 Here $d$ is the number of warm days the egg can still get. The model has to choose between acting early on a guess, and waiting for more scores until it may be too late.
+
+**What is a nest worth?** A saved egg sells for 100 coins instead of 20. The wood costs 3.6 coins a day. For an egg that gets $d \le W$ warm days:
+
+$$\text{worth} = P(\text{Frail}) \cdot e \cdot \frac{d}{W} \cdot 80 - 3.6\,d$$
+
+With the usual care effect of 70%, a nest pays from $P(\text{Frail}) = 32\%$. At 30% it takes 75%, and at 20% it never pays. The fixed limit of 40% is only right by accident.
 
 ![The Hatchery screen, with eggs in warm nests, waiting eggs, hatchlings, and a chart of how the learner gets better](images/hatchery.png)
 
@@ -297,20 +315,69 @@ With **Train again every** on, the models train again on the newest eggs. With *
 
 | Newest eggs | Stable scores | Scores rise by 1 in 100 days |
 | ---: | ---: | ---: |
-| 200 | 390 | **348** |
-| 400 | 402 | 327 |
-| 800 | 408 | 293 |
-| 1,600 | **414** | 269 |
+| 200 | 383 | **344** |
+| 400 | 394 | 326 |
+| 800 | 401 | 293 |
+| 1,600 | **404** | 268 |
 
 Few eggs follow a changing world, many eggs give a steadier model. The default of 400 is a middle way.
 
-There is a trap here. A nest changes the outcome, so a frail egg that was saved would teach the model that its scores mean "thriving". The model and the learner therefore only learn from eggs that never had a nest. That is not perfect either: the model picks the frailest-looking eggs for the nests, so those are now rare among its examples. For the learner this matters a lot: when it also learned from warmed eggs, it saved 298 eggs instead of 366.
+There is a trap here. A nest changes the outcome, so a frail egg that was saved would teach the model that its scores mean "thriving". A model that shapes its own examples like this is called **performative**. There are three ways to deal with the warmed eggs, set with `--warm-lessons`:
+
+- **skip** leaves them out. That is not perfect either: the model picks the frailest-looking eggs for the nests, so those are now rare among its examples.
+- **naive** learns how they hatched, and walks into the trap.
+- **correct** works out what they would have been. An egg that thrived after warm days was frail with the chance $\frac{P(\text{Frail})\,e}{P(\text{Thriving}) + P(\text{Frail})\,e}$, where $e$ is what the hatchery [believes about care](#finding-out-if-care-works). A random draw with that chance decides its label.
+
+Eggs saved per 100, over 40 hatcheries of 420 days that train again every 30 days:
+
+| Warmed eggs | Retrained, stable | Learner, stable | Retrained, scores rise by 1 in 100 days | Learner, scores rise by 1 in 100 days |
+| --- | ---: | ---: | ---: | ---: |
+| skip | **16.4** | **15.2** | **13.4** | **14.1** |
+| naive | 12.3 | 12.5 | 10.2 | 11.8 |
+| correct | **16.4** | 15.0 | 13.2 | 13.6 |
+
+The trap costs up to a quarter of the saved eggs. Correcting the labels repairs that, but does not beat leaving them out: the labels come from the model's own guesses, so they teach it little that is new. That is why skip is the default.
+
+## Finding out if care works
+
+`src/sim/care.rs`
+
+The other rules are told how well care works. The explorer is not, and it has a problem: **nobody ever sees that a nest saved an egg**. An egg that thrives after five warm days may have been fine all along.
+
+But the model said how likely that was. So each egg that had a nest is a clue about the effect $e$. With warmth $w$ from 0 to 1:
+
+| It hatched | Chance of that |
+| --- | --- |
+| Thriving | $P(\text{Thriving}) + P(\text{Frail})\, e\, w$ |
+| Frail | $P(\text{Frail})\,(1 - e\, w)$ |
+| Dormant | says nothing, as care does not change it |
+
+The hatchery keeps a chance for each of 41 possible effects, from 0 to 100%. All start equal. After each egg, **Bayes' rule** multiplies every chance by how well that effect explains the egg. There is a separate belief for each nest bond.
+
+### Trying without wasting
+
+If the explorer always used its best guess, a few unlucky eggs could make it give up on care forever. Every evening it draws one random effect from each belief instead, and acts as if that were true. This is **Thompson sampling**. While it is unsure, the draws vary a lot and it tries things. Once it knows, the draws hardly differ, and it stops wasting wood.
+
+Averages over 20 hatcheries where care works for 30% of frail eggs, with a spread of 60 points:
+
+| Nest bond | Really | After 60 days | After 120 days | After 300 days |
+| --- | ---: | ---: | ---: | ---: |
+| None | 17% | 17% | 15% | 13% |
+| Loose | 37% | 36% | 38% | 37% |
+| Close | 57% | 50% | 48% | 52% |
+| Imprinted | 77% | 64% | 71% | 73% |
+
+![The Care panel, with a band for each nest bond that shows what the explorer believes, and a line for the truth](images/care.png)
+
+The clues are only as good as the model's shares. When scores change and nobody trains the model again, the beliefs drift too low.
+
+![The Log panel, which tells what happened to each egg](images/log.png)
 
 ## Comparing the rules
 
 `src/sim/experiment.rs`
 
-Accuracy does not say if a model is useful. The experiment asks what the model *earns*, compared with simple rules.
+Accuracy does not say if a model is useful. The experiment asks what the model *earns*, compared with simple rules. It is a **Monte Carlo simulation**: it plays many hatcheries with other random numbers, and averages them.
 
 - **The same eggs for everyone.** Eggs, their luck and their skipped scores depend only on the seed, never on the rule. Differences then come from the rule and not from luckier eggs (**common random numbers**).
 - **Paired differences.** The gain is measured per seed against no nests at all, and only then averaged. This removes most of the noise that all rules share.
@@ -322,17 +389,20 @@ Results of `cargo run -- simulate`, with 10 nests, 20 runs of 120 days:
 | --- | ---: | ---: | ---: |
 | Random eggs | 7.3 ± 0.4 | -7.4 ± 1.7 | 31% |
 | Oldest eggs first | 4.8 ± 0.4 | -6.2 ± 1.5 | 32% |
-| Model picks | **16.8 ± 0.5** | **32.9 ± 2.5** | 71% |
-| Retrained model | 16.7 ± 0.5 | 32.3 ± 2.4 | 71% |
-| Learner picks | 13.6 ± 0.5 | 22.5 ± 2.3 | 64% |
-| Perfect knowledge | 22.0 ± 0.6 | 56.6 ± 2.5 | 100% |
+| Model picks | 16.8 ± 0.5 | **33.0 ± 2.5** | 71% |
+| Retrained model | 16.7 ± 0.5 | 32.5 ± 2.4 | 71% |
+| Learner picks | 13.6 ± 0.5 | 22.8 ± 2.3 | 64% |
+| Worth the wood | **16.9 ± 0.6** | 32.7 ± 2.5 | 71% |
+| Explorer picks | 16.6 ± 0.6 | 32.0 ± 2.4 | 70% |
+| Perfect knowledge | 22.0 ± 0.6 | 57.0 ± 2.5 | 100% |
 
 ![The Compare screen, with the frail eggs saved by each rule for 2 to 30 warm nests](images/compare.png)
 
-Two things stand out:
+Three things stand out:
 
 - **A model is worth most when nests are scarce.** With 30 nests there is room for nearly every egg. Then even random picks save more eggs than the model, which skips every egg below 40%. The model still earns more, as it burns less wood.
 - **The rule matters as much as the model.** In a first version eggs kept their nest until they hatched. The same model then saved 10.3 eggs per 100 instead of 16.8, because warm eggs kept others out.
+- **Knowing what care does is worth little here, and a lot elsewhere.** With these settings the old limit of 40% happens to be fine. When care saves 30% of frail eggs with a spread of 60 points, over 300 days, the model loses 7.4 ± 1.2 coins a day and the explorer gains 2.6 ± 0.8.
 
 ## Trying other assumptions
 
@@ -344,16 +414,18 @@ The rule that gains the most coins a day, with 10 nests and 20 runs of 300 days:
 
 | Frail eggs saved by care | Stable scores | Scores rise by 1 in 100 days | Scores rise by 2 in 100 days |
 | ---: | --- | --- | --- |
-| 10 to 30% | No warm nests | No warm nests | No warm nests |
-| 40% | Retrained model ~ 5.1 | Retrained model 6.0 | Retrained model 3.0 |
-| 50% | Model picks ~ 16.3 | Retrained model 14.9 | Retrained model 9.8 |
-| 70% | Model picks ~ 38.7 | Retrained model 33.1 | Retrained model 23.3 |
-| 90% | Model picks 59.4 | Retrained model 50.1 | Retrained model ~ 36.0 |
-| 100% | Model picks 70.2 | Retrained model 59.2 | Learner picks ~ 43.0 |
+| 10 to 20% | No warm nests ~ 0.0 | No warm nests ~ 0.0 | No warm nests ~ 0.0 |
+| 30% | No warm nests ~ 0.0 | Worth the wood 1.0 | Worth the wood 0.9 |
+| 40% | Worth the wood 6.3 | Retrained model 7.2 | Retrained model 5.3 |
+| 50% | Worth the wood 16.9 | Retrained model 16.2 | Retrained model 12.1 |
+| 70% | Model picks ~ 38.8 | Retrained model 34.3 | Retrained model 25.6 |
+| 90% | Model picks ~ 59.4 | Retrained model 51.3 | Retrained model 38.3 |
+| 100% | Worth the wood ~ 70.3 | Retrained model 60.4 | Retrained model 44.5 |
 
 - **Winners are compared run by run.** Two rules meet the same eggs, so the difference per run says more than two separate averages. A ~ means that another rule may be just as good, as the lead over it is within the margin.
-- **Nests pay off from about 35%.** Below that, every rule spends more on wood than the saved eggs bring in.
-- **The model does not know how well care works.** It gives a nest to any egg with at least 40% for Frail. At 30% care that loses money, though perfect knowledge would still gain 6.2 coins a day.
+- **Nests pay off from about 35%.** Below that, saved eggs hardly bring in more than the wood costs.
+- **The model does not know how well care works.** It gives a nest to any egg with at least 40% for Frail. At 30% care that loses 6.0 coins a day with stable scores. Worth the wood holds back, and about breaks even. That is why it ties with no nests at all when care does little.
+- **Finding out has a price.** When care saves only 10% of frail eggs, the explorer spends 7.8 coins a day on learning that. From 40% on, it stays within a coin a day of the rule that was told.
 - **Some winners are luck.** With hundreds of comparisons at 95% certainty, a few are wrong. Trust a region of the table, not one place in it.
 
 ## What this cannot tell you
