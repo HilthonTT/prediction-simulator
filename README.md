@@ -15,12 +15,13 @@ With 10 warm nests, over 20 simulated hatcheries of 120 days that all get the sa
 | Random eggs | 7.3 | -7.4 |
 | Oldest eggs first | 4.8 | -6.2 |
 | Model picks | **16.8** | **32.9** |
+| Retrained model | 16.7 | 32.3 |
 | Learner picks | 13.6 | 22.5 |
 | Perfect knowledge | 22.0 | 56.6 |
 
 This assumes that five warm days save 70% of frail eggs. The data says nothing about care, so that number is made up. You can change it in the app.
 
-The learner is a small neural network, also written from scratch. It starts knowing nothing and learns from every egg that hatches. The model beats it as long as the world stays the same. When scores slowly change and nobody trains the model again, the learner saves about three times as many eggs.
+The learner is a small neural network, also written from scratch. It starts knowing nothing and learns from every egg that hatches. The model beats it as long as the world stays the same. When scores slowly change, a model that nobody trains again falls behind: the learner saves about three times as many eggs. Training the model again every 30 days on the newest 400 eggs repairs most of that. It then saves almost as many eggs as the learner, and earns a little more.
 
 ## How good are the predictions?
 
@@ -73,6 +74,7 @@ You can change an egg, or the world it is in:
 ```sh
 cargo run -- why 7003 heartbeat-rhythm=4 shell-pattern=cracked
 cargo run -- simulate --nests 10 --drift 1 --days 300
+cargo run -- simulate --drift 1 --days 300 --retrain 30 --window 200
 cargo run --release --example learner   # see how the learner gets better
 ```
 

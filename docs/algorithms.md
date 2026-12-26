@@ -162,9 +162,10 @@ Here $v_{cj}$ is the weight from neuron $j$ to class $c$. So a hidden neuron get
 | Model right, eggs 2,000 to 2,100 | 78.8% | 45.8% |
 | Eggs saved by random picks | 176 | 176 |
 | Eggs saved by the model | **403** | 118 |
+| Eggs saved by the retrained model | 396 | 326 |
 | Eggs saved by the learner | 366 | **341** |
 
-The model is not trained again here, though the app can do that.
+The retrained model learns again every 30 days, from the newest 400 eggs. The other model never does.
 
 ## Missing scores and the ensemble
 
@@ -280,6 +281,7 @@ with $e = 0.7$ and $W = 5$ by default. After $W$ days the egg makes room for ano
 | Random eggs | any egg |
 | Oldest eggs first | the egg closest to hatching |
 | Model picks | the highest $P(\text{Frail}) \cdot \min(1, d / W)$, if $P(\text{Frail})$ is at least 40% |
+| Retrained model | the same, with a model that is trained again every 30 days |
 | Learner picks | the same, with the shares of the [neural network](#neural-network) |
 | Perfect knowledge | the same, but it knows which eggs are frail |
 
@@ -290,6 +292,17 @@ Here $d$ is the number of warm days the egg can still get. The model has to choo
 ### Learning on the job
 
 With **Train again every** on, the models train again on the newest eggs. With **Scores change over time** on, scores slowly move, so old eggs become a worse example.
+
+**Eggs to learn from** sets how many of the newest eggs count. Eggs saved in 420 days, over 20 hatcheries that train again every 30 days:
+
+| Newest eggs | Stable scores | Scores rise by 1 in 100 days |
+| ---: | ---: | ---: |
+| 200 | 390 | **348** |
+| 400 | 402 | 327 |
+| 800 | 408 | 293 |
+| 1,600 | **414** | 269 |
+
+Few eggs follow a changing world, many eggs give a steadier model. The default of 400 is a middle way.
 
 There is a trap here. A nest changes the outcome, so a frail egg that was saved would teach the model that its scores mean "thriving". The model and the learner therefore only learn from eggs that never had a nest. That is not perfect either: the model picks the frailest-looking eggs for the nests, so those are now rare among its examples. For the learner this matters a lot: when it also learned from warmed eggs, it saved 298 eggs instead of 366.
 
@@ -310,6 +323,7 @@ Results of `cargo run -- simulate`, with 10 nests, 20 runs of 120 days:
 | Random eggs | 7.3 ± 0.4 | -7.4 ± 1.7 | 31% |
 | Oldest eggs first | 4.8 ± 0.4 | -6.2 ± 1.5 | 32% |
 | Model picks | **16.8 ± 0.5** | **32.9 ± 2.5** | 71% |
+| Retrained model | 16.7 ± 0.5 | 32.3 ± 2.4 | 71% |
 | Learner picks | 13.6 ± 0.5 | 22.5 ± 2.3 | 64% |
 | Perfect knowledge | 22.0 ± 0.6 | 56.6 ± 2.5 | 100% |
 
