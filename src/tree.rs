@@ -14,6 +14,15 @@ pub struct Params {
     pub max_features: usize,
 }
 
+impl Params {
+    /// What every forest uses, unless a test wants something smaller.
+    pub const STANDARD: Params = Params {
+        max_depth: 8,
+        min_leaf: 3,
+        max_features: 5,
+    };
+}
+
 #[derive(Debug, Clone)]
 pub enum Node {
     Internal {

@@ -216,12 +216,7 @@ mod tests {
     fn made_up_eggs_are_about_as_hard_as_real_ones() {
         let hatched = data::load("data/dragons").unwrap().hatched;
         let (train, test) = data::split(hatched, &mut Rng::new(42));
-        let params = Params {
-            max_depth: 8,
-            min_leaf: 3,
-            max_features: 5,
-        };
-        let model = Ensemble::fit(&train, 30, &params, &mut Rng::new(7));
+        let model = Ensemble::fit(&train, 30, &Params::STANDARD, &mut Rng::new(7));
         let generator = Generator::fit(&train);
         let mut rng = Rng::new(5);
         let made_up: Vec<Row> = (0..2000).map(|_| generator.egg(0.0, &mut rng)).collect();

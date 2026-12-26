@@ -6,18 +6,13 @@ mod why;
 use cli::Args;
 use data::{CLASSES, Hatchery};
 use decision_simulator::{data, ensemble, evaluate, forest, metrics, rng, tree};
-use ensemble::Ensemble;
+use ensemble::{Ensemble, TREES};
 use forest::RandomForest;
 use rng::Rng;
 use std::{env, error::Error, fs, process::ExitCode};
 use tree::Params;
 
-const TREES: usize = 100;
-const PARAMS: Params = Params {
-    max_depth: 8,
-    min_leaf: 3,
-    max_features: 5,
-};
+const PARAMS: Params = Params::STANDARD;
 
 fn main() -> ExitCode {
     cli::stop_quietly();

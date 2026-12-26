@@ -6,6 +6,9 @@ use crate::{
     tree::Params,
 };
 
+/// Trees in every forest, unless a test wants fewer.
+pub const TREES: usize = 100;
+
 /// The models for eggs that have had their first `checks` scores.
 struct Stage {
     checks: usize,
