@@ -28,16 +28,10 @@ pub struct Story {
     topic: Option<Topic>,
 }
 
-/// Reads the options.
-pub fn plan(args: &mut Args) -> Result<Story, String> {
+/// Reads the options for one hatchery.
+pub fn hatchery(args: &mut Args) -> Result<Config, String> {
     let rules = Policy::ALL.map(|policy| (policy.id(), policy));
     let policy = args.choice("rule", Policy::Model, &rules)?;
-    let mut topics = vec![("all", None)];
-    topics.extend(Topic::ALL.map(|topic| (topic.id(), Some(topic))));
-
-    let topic = args.choice("show", None, &topics)?;
-    let last = args.number("last", 40, 1..=1_000_000)?;
-    let days = args.number("days", 60, 1..=1000)?;
     let nests = args.number("nests", 10, 0..=40)?;
     let seed = args.number("seed", 1, 0..=u32::MAX)?;
     let usual = simulate::config(args)?;
@@ -45,14 +39,25 @@ pub fn plan(args: &mut Args) -> Result<Story, String> {
         Policy::Retrained => usual.retrain_every,
         _ => 0,
     };
+    Ok(Config {
+        policy,
+        nests,
+        seed,
+        retrain_every,
+        ..usual
+    })
+}
+
+/// Reads the options.
+pub fn plan(args: &mut Args) -> Result<Story, String> {
+    let mut topics = vec![("all", None)];
+    topics.extend(Topic::ALL.map(|topic| (topic.id(), Some(topic))));
+
+    let topic = args.choice("show", None, &topics)?;
+    let last = args.number("last", 40, 1..=1_000_000)?;
+    let days = args.number("days", 60, 1..=1000)?;
     Ok(Story {
-        config: Config {
-            policy,
-            nests,
-            seed,
-            retrain_every,
-            ..usual
-        },
+        config: hatchery(args)?,
         days,
         last,
         topic,

@@ -7,10 +7,11 @@ mod why;
 
 use cli::Args;
 use data::{CLASSES, Hatchery};
-use decision_simulator::{data, ensemble, evaluate, forest, metrics, rng, tree};
+use decision_simulator::{data, ensemble, evaluate, forest, metrics, rng, sim, tree};
 use ensemble::{Ensemble, TREES};
 use forest::RandomForest;
 use rng::Rng;
+use sim::generator::Generator;
 use std::{env, error::Error, fs, process::ExitCode};
 use tree::Params;
 
@@ -49,6 +50,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         "log" => Some(log::plan(&mut args)?),
         _ => None,
     };
+    let live = match args.command.as_str() {
+        "watch" => Some(log::hatchery(&mut args)?),
+        _ => None,
+    };
     args.done(if args.command == "why" { usize::MAX } else { 0 })?;
     let hatchery = data::load(&folder).map_err(|error| {
         format!("{error}\nStart it in the project folder, or point to the eggs with --data.")
@@ -73,7 +78,13 @@ fn run() -> Result<(), Box<dyn Error>> {
         "watch" => {
             let (train, test) = split(&hatchery);
             let forest = RandomForest::fit(&train, TREES, &PARAMS, &mut Rng::new(7));
-            tui::watch(&forest, &hatchery.columns, &test)
+            let live = tui::LiveHatchery::new(
+                Generator::fit(&hatchery.hatched),
+                final_model(&hatchery),
+                hatchery.hatched.clone(),
+                live.expect("made above"),
+            );
+            tui::watch(&forest, &hatchery.columns, &test, live)
         }
         _ => predict(&hatchery),
     }

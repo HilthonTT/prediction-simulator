@@ -25,7 +25,8 @@ Use: cargo run --release -- COMMAND
   sweep               find out when each rule is the best one (takes minutes)
   log                 run one hatchery and tell what happened
   evaluate            compare the models with cross-validation (takes a moment)
-  watch               watch the forest grow in the terminal (Linux and macOS)
+  watch               watch the forest and a hatchery in the terminal
+                      (Linux and macOS)
   help                show this
 
 Options for simulate
@@ -47,13 +48,15 @@ Options for sweep, on top of those for simulate
   --drift 0,0.5,1     drifts to try
   --nests 10          one number of warm nests
 
-Options for log, on top of those for simulate
+Options for log and watch, on top of those for simulate
   --rule model        nobody, random, oldest, model, retrained, learner, worth,
                       explorer or perfect
+  --seed 1            another number brings other eggs
+
+Options for log only
   --show all          arrivals, checks, nests, hatched or supplies
   --last 40           lines to print, the file gets all of them
   --days 60           how long to run
-  --seed 1            another number brings other eggs
 
 Options for every command
   --data FOLDER       where the eggs are (data/dragons)

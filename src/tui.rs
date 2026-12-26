@@ -3,6 +3,7 @@
 mod canvas;
 mod chart;
 mod egg;
+mod hatchery;
 mod keys;
 mod map;
 mod nodes;
@@ -16,6 +17,7 @@ use crate::{
     tree::majority,
 };
 use canvas::{ACCENT, BOLD, Canvas, Color, GREY, PLAIN, Rect, SELECTED, Style, colored};
+use hatchery::Live;
 use replay::Replay;
 use screen::Screen;
 use state::{SPEEDS, State, VIEWS, View};
@@ -39,8 +41,8 @@ const OTHER_LINES: usize = 15;
 const LIST_FROM_WIDTH: usize = 100;
 const LIST_WIDTH: usize = 20;
 
-const HELP: [(&str, &str); 13] = [
-    ("1 2 3", "go to the map, the nodes or an egg"),
+const HELP: [(&str, &str); 15] = [
+    ("1 to 4", "go to the map, the nodes, an egg or the hatchery"),
     ("tab", "next tab"),
     ("space", "pause or go on, and start over at the end"),
     ("+ -", "faster or slower"),
@@ -50,6 +52,14 @@ const HELP: [(&str, &str); 13] = [
     ("Map", "← → also change the tree"),
     ("Nodes", "← follows yes, → follows no, ↑ goes back up"),
     ("Egg", "↑ ↓ change the egg, ← → the tree"),
+    (
+        "Hatchery",
+        "← → change the rule, ↑ ↓ the nests, f filters the log",
+    ),
+    (
+        "",
+        "c lets care depend on the nest bond, r brings other eggs",
+    ),
     ("", ""),
     (
         "",
@@ -58,7 +68,7 @@ const HELP: [(&str, &str); 13] = [
     ("", "A leaf answers with its most common outcome."),
 ];
 
-fn draw(replay: &Replay, state: &State, (width, height): (usize, usize)) -> Canvas {
+fn draw(replay: &Replay, live: &Live, state: &State, (width, height): (usize, usize)) -> Canvas {
     let mut canvas = Canvas::new(width, height);
     let screen = canvas.area;
     let min_height = replay.levels + OTHER_LINES;
@@ -75,12 +85,15 @@ fn draw(replay: &Replay, state: &State, (width, height): (usize, usize)) -> Canv
 
     let (top, rest) = screen.split_top(1);
     let (mut body, bottom) = rest.split_top(height - 2);
-    draw_tabs(&mut canvas, top, replay, state);
+    draw_tabs(&mut canvas, top, replay, live, state);
     draw_keys(&mut canvas, bottom, state);
 
     if width >= LIST_FROM_WIDTH {
         let (list, main) = body.split_left(LIST_WIDTH);
-        draw_list(&mut canvas, list, replay, state);
+        match state.view {
+            View::Hatchery => hatchery::draw_rules(&mut canvas, list, live),
+            _ => draw_list(&mut canvas, list, replay, state),
+        }
         body = main;
     }
     match state.view {
@@ -95,6 +108,7 @@ fn draw(replay: &Replay, state: &State, (width, height): (usize, usize)) -> Canv
         }
         View::Nodes => nodes::draw(&mut canvas, body, replay, state),
         View::Egg => egg::draw(&mut canvas, body, replay, state),
+        View::Hatchery => hatchery::draw(&mut canvas, body, live),
     }
     if state.help {
         draw_help(&mut canvas);
@@ -103,8 +117,8 @@ fn draw(replay: &Replay, state: &State, (width, height): (usize, usize)) -> Canv
 }
 
 /// The name, the tabs, and on the right what is going on.
-fn draw_tabs(canvas: &mut Canvas, area: Rect, replay: &Replay, state: &State) {
-    let mut x = canvas.text(area, 0, " Dragon egg forest  ", BOLD);
+fn draw_tabs(canvas: &mut Canvas, area: Rect, replay: &Replay, live: &Live, state: &State) {
+    let mut x = canvas.text(area, 0, " Dragon eggs  ", BOLD);
     for (i, (view, name)) in VIEWS.iter().enumerate() {
         let style = if *view == state.view {
             SELECTED
@@ -115,7 +129,13 @@ fn draw_tabs(canvas: &mut Canvas, area: Rect, replay: &Replay, state: &State) {
         x = canvas.text(after, 0, &format!(" {} {name} ", i + 1), style);
     }
 
-    let status = if state.all_done(replay) {
+    let status = if state.view == View::Hatchery {
+        if live.paused {
+            "‖ paused"
+        } else {
+            "▶ running"
+        }
+    } else if state.all_done(replay) {
         "✓ done"
     } else if state.paused {
         "‖ paused"
@@ -139,8 +159,15 @@ fn draw_keys(canvas: &mut Canvas, area: Rect, state: &State) {
             ("space", "pause"),
         ],
         View::Egg => &[("↑↓", "egg"), ("←→", "tree")],
+        View::Hatchery => &[
+            ("←→", "rule"),
+            ("↑↓", "nests"),
+            ("f", "filter"),
+            ("space", "pause"),
+            ("r", "again"),
+        ],
     };
-    let always = [("tab", "next view"), ("?", "help"), ("q", "quit")];
+    let always = [("tab", "view"), ("?", "help"), ("q", "quit")];
 
     let mut pieces: Vec<(&str, Style)> = Vec::new();
     for (key, meaning) in keys.iter().chain(&always) {
@@ -217,11 +244,11 @@ fn draw_legend(canvas: &mut Canvas, area: Rect, extra: Option<(&str, Color)>, no
 }
 
 fn draw_help(canvas: &mut Canvas) {
-    let area = canvas.area.centered(70, HELP.len() + 4);
+    let area = canvas.area.centered(74, HELP.len() + 4);
     canvas.clear(area);
     let inside = canvas.panel(area, "Help", "any key closes this");
     for (row, (key, meaning)) in HELP.iter().enumerate() {
-        let key = format!("  {key:<8}");
+        let key = format!("  {key:<10}");
         canvas.spans(
             inside,
             row + 1,
@@ -246,10 +273,13 @@ fn listen() -> Receiver<keys::Key> {
     receiver
 }
 
+pub use hatchery::Live as LiveHatchery;
+
 pub fn watch(
     forest: &RandomForest,
     columns: &[String],
     test: &[Row],
+    mut live: Live,
 ) -> Result<(), Box<dyn Error>> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err("watch needs a terminal".into());
@@ -270,7 +300,7 @@ pub fn watch(
             size_checked = Instant::now();
         }
 
-        let canvas = draw(&replay, &state, size);
+        let canvas = draw(&replay, &live, &state, size);
         let changes = canvas.changes(drawn.as_ref());
         if !changes.is_empty() {
             // The ?2026 codes ask the terminal to show all changes at once.
@@ -282,12 +312,17 @@ pub fn watch(
 
         match keys.recv_timeout(next_step.saturating_duration_since(Instant::now())) {
             Ok(key) => {
-                if !state.press(key, &replay) {
+                let here = state.view == View::Hatchery && !state.help;
+                if !(here && live.press(&key)) && !state.press(key, &replay) {
                     return Ok(());
                 }
             }
             Err(RecvTimeoutError::Timeout) => {
-                state.advance(&replay);
+                // Only what is on the screen moves on.
+                match state.view {
+                    View::Hatchery => live.advance(),
+                    _ => state.advance(&replay),
+                }
                 next_step = Instant::now() + Duration::from_millis(SPEEDS[state.speed]);
             }
             Err(RecvTimeoutError::Disconnected) => return Ok(()),

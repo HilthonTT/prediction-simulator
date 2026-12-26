@@ -10,12 +10,14 @@ pub enum View {
     Map,
     Nodes,
     Egg,
+    Hatchery,
 }
 
-pub const VIEWS: [(View, &str); 3] = [
+pub const VIEWS: [(View, &str); 4] = [
     (View::Map, "Map"),
     (View::Nodes, "Nodes"),
     (View::Egg, "Egg"),
+    (View::Hatchery, "Hatchery"),
 ];
 
 pub struct State {
@@ -138,13 +140,11 @@ impl State {
             (Key::Char(b'?' | b'h'), _) => self.help = true,
             (Key::Char(b'\t'), _) => self.turn(1, replay),
             (Key::BackTab, _) => self.turn(VIEWS.len() - 1, replay),
-            (Key::Char(digit @ b'1'..=b'3'), _) => {
+            (Key::Char(digit @ b'1'..=b'4'), _) => {
                 self.show(VIEWS[usize::from(digit - b'1')].0, replay)
             }
             (Key::Char(b'+' | b'='), _) => self.speed = (self.speed + 1).min(SPEEDS.len() - 1),
             (Key::Char(b'-'), _) => self.speed = self.speed.saturating_sub(1),
-            (Key::Char(b'n'), _) => self.browse(self.tree + 1, replay),
-            (Key::Char(b'p'), _) => self.browse(self.tree.saturating_sub(1), replay),
             (Key::Char(b' '), View::Map | View::Nodes) => self.play_or_pause(replay),
 
             (Key::Left, View::Nodes) => self.descend(true, replay),
@@ -156,8 +156,11 @@ impl State {
 
             (Key::Up, View::Egg) => self.egg = self.egg.saturating_sub(1),
             (Key::Down, View::Egg) => self.egg = (self.egg + 1).min(replay.eggs.len() - 1),
+            (_, View::Hatchery) => {}
             (Key::Right, _) => self.browse(self.tree + 1, replay),
             (Key::Left, _) => self.browse(self.tree.saturating_sub(1), replay),
+            (Key::Char(b'n'), _) => self.browse(self.tree + 1, replay),
+            (Key::Char(b'p'), _) => self.browse(self.tree.saturating_sub(1), replay),
             _ => {}
         }
         true
