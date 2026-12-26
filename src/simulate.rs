@@ -36,6 +36,8 @@ pub fn plan(args: &mut Args) -> Result<Plan, String> {
             eggs_a_day: args.number("eggs", usual.eggs_a_day, 0.5..=20.0)?,
             care_effect: care / 100.0,
             drift: args.number("drift", usual.drift, -5.0..=5.0)?,
+            retrain_every: args.number("retrain", 30, 5..=1000)?,
+            window: args.number("window", usual.window, 100..=1600)?,
             ..usual
         },
     })
@@ -60,7 +62,7 @@ pub fn run(hatchery: &Hatchery, num_trees: usize, params: &Params, plan: Plan) {
             }
             cli::progress(plan.runs(), plan.runs());
         });
-        plan.run(&generator, &Arc::new(model), &progress)
+        plan.run(&generator, &Arc::new(model), &hatchery.hatched, &progress)
             .expect("nothing stops this run")
     });
 

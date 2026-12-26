@@ -31,6 +31,8 @@ Options for simulate
   --eggs 6            new eggs a day
   --care 70           percent of frail eggs a warm nest saves
   --drift 0           how much every score moves in 100 days
+  --retrain 30        days between two trainings of the retrained model
+  --window 400        newest eggs each of those trainings looks at
 
 Options for every command
   --data FOLDER       where the eggs are (data/dragons)
