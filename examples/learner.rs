@@ -1,9 +1,10 @@
 //! Shows how the learner gets better: cargo run --release --example learner
 use decision_simulator::{
     data,
-    ensemble::Ensemble,
+    ensemble::{Ensemble, TREES},
     rng::Rng,
     sim::{
+        experiment::run_days,
         generator::Generator,
         hatchery::{Config, Policy, Simulation},
     },
@@ -17,12 +18,8 @@ const DAYS: f64 = 420.0;
 
 fn main() {
     let rows = data::load("data/dragons").unwrap().hatched;
-    let params = Params {
-        max_depth: 8,
-        min_leaf: 3,
-        max_features: 5,
-    };
-    let model = Arc::new(Ensemble::fit(&rows, 100, &params, &mut Rng::new(9)));
+    let params = Params::STANDARD;
+    let model = Arc::new(Ensemble::fit(&rows, TREES, &params, &mut Rng::new(9)));
     let generator = Arc::new(Generator::fit(&rows));
 
     for drift in [0.0, 1.0] {
@@ -32,10 +29,11 @@ fn main() {
                     seed,
                     drift,
                     policy,
+                    retrain_every: if policy == Policy::Retrained { 30 } else { 0 },
                     ..Config::default()
                 };
-                let mut sim = Simulation::new(config, generator.clone(), model.clone(), &[]);
-                sim.advance_to(DAYS);
+                let mut sim = Simulation::new(config, generator.clone(), model.clone(), &rows);
+                run_days(&mut sim, DAYS);
                 sim
             };
             (1..=HATCHERIES).map(hatchery).collect()
@@ -62,6 +60,7 @@ fn main() {
         for policy in [
             Policy::Random,
             Policy::Model,
+            Policy::Retrained,
             Policy::Learner,
             Policy::Perfect,
         ] {
