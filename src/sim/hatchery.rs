@@ -1,6 +1,7 @@
 use super::{
     care::{Belief, was_frail},
     generator::Generator,
+    log::{Entry, Happening},
     queue::Queue,
 };
 use crate::{
@@ -308,6 +309,8 @@ pub struct Simulation {
     pub hatchlings: Vec<Hatchling>,
     pub days: Vec<Day>,
     pub totals: Totals,
+    /// Everything that happened, oldest first.
+    pub log: Vec<Entry>,
     /// How well care seems to work for each nest bond.
     pub care: [Belief; NEST_BONDS.len()],
     /// The effects the explorer goes by today.
@@ -348,6 +351,7 @@ impl Simulation {
             hatchlings: Vec::new(),
             days: Vec::new(),
             totals: Totals::default(),
+            log: Vec::new(),
             care: Default::default(),
             tries: Default::default(),
             lessons: lessons[lessons.len().saturating_sub(config.window)..]
@@ -384,11 +388,17 @@ impl Simulation {
                 Event::Delivery(wood) => {
                     self.wood += wood;
                     self.wood_coming -= wood;
+                    self.note(None, Happening::Delivered { wood });
                 }
                 Event::Evening => self.evening(),
             }
             self.send_keepers();
         }
+    }
+
+    fn note(&mut self, egg: Option<u32>, what: Happening) {
+        let time = self.now;
+        self.log.push(Entry { time, egg, what });
     }
 
     /// The eggs to learn from, when it is time to train again. Answer with `trained`.
@@ -401,6 +411,8 @@ impl Simulation {
         self.model = model;
         self.retrain_due = false;
         self.trainings += 1;
+        let eggs = self.lessons.len();
+        self.note(None, Happening::Trained { eggs });
         let ids: Vec<u32> = self.eggs.keys().copied().collect();
         for id in ids {
             self.judge(id);
@@ -448,6 +460,7 @@ impl Simulation {
                     .collect(),
             },
         );
+        self.note(Some(id), Happening::Arrived);
         self.judge(id);
         self.queue.plan(self.now + ROUND_DAYS[0], Event::Due(id));
         self.queue.plan(self.now + DAYS_TO_HATCH, Event::Hatch(id));
@@ -500,6 +513,17 @@ impl Simulation {
         let judged = &mut self.totals.judged[egg.rounds];
         judged.0 += 1;
         judged.1 += usize::from(most_likely(egg.shares()) == egg.fate);
+        let (round, shares) = (egg.rounds, *self.judged_by(egg));
+        let guess = most_likely(&shares);
+        let share = shares[guess];
+        self.note(
+            Some(id),
+            Happening::Checked {
+                round,
+                guess,
+                share,
+            },
+        );
     }
 
     /// How well an amount of warmth works, from 0 to 1.
@@ -530,6 +554,7 @@ impl Simulation {
             }
         }
 
+        self.note(Some(id), Happening::Hatched { outcome, saved });
         self.money += PRICES[outcome];
         self.totals.hatched[outcome] += 1;
         self.totals.saved += usize::from(saved);
@@ -609,11 +634,17 @@ impl Simulation {
         self.money -= WAGE * self.config.keepers as f64;
 
         self.wood *= 1.0 - DAMP;
+        let mut cold = 0;
         for id in self.nests.iter().flatten() {
             if self.wood >= WOOD_A_DAY {
                 self.wood -= WOOD_A_DAY;
                 self.eggs.get_mut(id).expect("nests hold eggs").warm += 1.0;
+            } else {
+                cold += 1;
             }
+        }
+        if cold > 0 {
+            self.note(None, Happening::Cold { nests: cold });
         }
         self.empty_nests();
         if self.config.policy == Policy::Explorer {
@@ -639,13 +670,14 @@ impl Simulation {
 
     /// Takes out eggs that are warm enough, as more days would not help them.
     fn empty_nests(&mut self) {
-        for nest in &mut self.nests {
-            let Some(egg) = nest.and_then(|id| self.eggs.get_mut(&id)) else {
+        for nest in 0..self.nests.len() {
+            let Some(egg) = self.nests[nest].and_then(|id| self.eggs.get_mut(&id)) else {
                 continue;
             };
             if egg.warm >= self.config.warm_days {
                 egg.nest = None;
-                *nest = None;
+                let id = self.nests[nest].take();
+                self.note(id, Happening::Warmed);
             }
         }
     }
@@ -658,7 +690,10 @@ impl Simulation {
         let missing = wanted - self.wood - self.wood_coming;
         // Orders come in loads of at least two days.
         if missing >= 2.0 * a_day && a_day > 0.0 {
-            self.money -= missing * vendor.price();
+            let coins = missing * vendor.price();
+            self.money -= coins;
+            let wood = missing;
+            self.note(None, Happening::Ordered { wood, coins });
             self.wood_coming += missing;
             let arrives = self.now + vendor.days();
             self.queue.plan(arrives, Event::Delivery(missing));
@@ -675,7 +710,10 @@ impl Simulation {
                 return;
             };
             self.nests[nest] = Some(id);
-            self.eggs.get_mut(&id).expect("chosen from the eggs").nest = Some(nest);
+            let egg = self.eggs.get_mut(&id).expect("chosen from the eggs");
+            egg.nest = Some(nest);
+            let frail = self.judged_by(&self.eggs[&id])[FRAIL];
+            self.note(Some(id), Happening::Nested { nest, frail });
         }
     }
 
@@ -871,6 +909,25 @@ mod tests {
                 sim.next_id as usize
             );
         }
+    }
+
+    #[test]
+    fn the_log_tells_the_whole_story_in_order() {
+        let (generator, model, rows) = parts();
+        let mut sim = Simulation::new(Config::default(), generator, model, &rows);
+        sim.advance_to(90.0);
+        assert!(sim.log.is_sorted_by(|a, b| a.time <= b.time));
+        let count = |wanted: fn(&Happening) -> bool| {
+            sim.log.iter().filter(|entry| wanted(&entry.what)).count()
+        };
+        assert_eq!(
+            count(|w| *w == Happening::Arrived),
+            sim.next_id as usize - 1
+        );
+        let hatched = count(|w| matches!(w, Happening::Hatched { .. }));
+        assert_eq!(hatched, sim.hatchlings.len());
+        let saved = count(|w| matches!(w, Happening::Hatched { saved: true, .. }));
+        assert_eq!(saved, sim.totals.saved);
     }
 
     #[test]
