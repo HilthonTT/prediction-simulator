@@ -2,7 +2,7 @@
 
 use decision_simulator::{
     data::{self, CHECKS, CLASSES, Row, STAGES, Shares, most_likely},
-    ensemble::Ensemble,
+    ensemble::{Ensemble, TREES},
     forest::RandomForest,
     knn::NearestNeighbors,
     metrics,
@@ -12,17 +12,8 @@ use decision_simulator::{
 };
 use std::{sync::Arc, thread};
 
-pub const TREES: usize = 100;
 const NEIGHBORS: usize = 25;
 const MADE_UP: usize = 3000;
-
-pub fn params() -> Params {
-    Params {
-        max_depth: 8,
-        min_leaf: 3,
-        max_features: 5,
-    }
-}
 
 /// How one model does on one set of eggs.
 pub struct Score {
@@ -67,10 +58,12 @@ impl World {
         let (train, test) = data::split(hatched.clone(), &mut Rng::new(42));
 
         let (forest, judge, model) = thread::scope(|scope| {
-            let forest =
-                scope.spawn(|| RandomForest::fit(&train, TREES, &params(), &mut Rng::new(7)));
-            let judge = scope.spawn(|| Ensemble::fit(&train, TREES, &params(), &mut Rng::new(8)));
-            let model = scope.spawn(|| Ensemble::fit(&hatched, TREES, &params(), &mut Rng::new(9)));
+            let forest = scope
+                .spawn(|| RandomForest::fit(&train, TREES, &Params::STANDARD, &mut Rng::new(7)));
+            let judge =
+                scope.spawn(|| Ensemble::fit(&train, TREES, &Params::STANDARD, &mut Rng::new(8)));
+            let model =
+                scope.spawn(|| Ensemble::fit(&hatched, TREES, &Params::STANDARD, &mut Rng::new(9)));
             (
                 forest.join().unwrap(),
                 judge.join().unwrap(),

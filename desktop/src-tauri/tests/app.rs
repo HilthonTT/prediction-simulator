@@ -27,7 +27,7 @@ fn answers_every_question_of_the_window() {
 
     app.models();
     assert!(app.decision_map(4, 13).is_some() && app.decision_map(4, 99).is_none());
-    assert_eq!(app.compare(&settings, 2, 20).unwrap().len(), 36);
+    assert_eq!(app.compare(&settings, 2, 20).unwrap().len(), 42);
 }
 
 #[test]

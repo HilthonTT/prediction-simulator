@@ -1,15 +1,13 @@
 //! The hatchery that runs on the first screen.
 
-use crate::{
-    forest::number,
-    world::{self, TREES, World},
-};
+use crate::{forest::number, world::World};
 use decision_simulator::{
     data::{self, CHECKS, Row, SHELL_PATTERNS, Shares},
-    ensemble::Ensemble,
+    ensemble::{Ensemble, TREES},
     explain::explain,
     rng::Rng,
     sim::hatchery::{Config, DAYS_TO_HATCH, Egg, Policy, Simulation, Vendor},
+    tree::Params,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -39,6 +37,7 @@ pub struct Settings {
     pub fast_wood: bool,
     pub drift: f64,
     pub retrain_every: usize,
+    pub window: usize,
 }
 
 impl Default for Settings {
@@ -57,6 +56,7 @@ impl Default for Settings {
             fast_wood: config.vendor == Vendor::Village,
             drift: config.drift,
             retrain_every: config.retrain_every,
+            window: config.window,
         }
     }
 }
@@ -67,6 +67,7 @@ pub fn policy_name(policy: Policy) -> &'static str {
         Policy::Random => "random",
         Policy::Oldest => "oldest",
         Policy::Model => "model",
+        Policy::Retrained => "retrained",
         Policy::Learner => "learner",
         Policy::Perfect => "perfect",
     }
@@ -94,6 +95,7 @@ impl Settings {
             },
             drift: self.drift.clamp(-5.0, 5.0),
             retrain_every: self.retrain_every,
+            window: self.window.clamp(100, 1600),
         }
     }
 }
@@ -180,7 +182,7 @@ pub struct Hatchery {
 
 fn train(lessons: &[Row]) -> Arc<Ensemble> {
     let mut rng = Rng::new(3);
-    Arc::new(Ensemble::fit(lessons, TREES, &world::params(), &mut rng))
+    Arc::new(Ensemble::fit(lessons, TREES, &Params::STANDARD, &mut rng))
 }
 
 impl Hatchery {

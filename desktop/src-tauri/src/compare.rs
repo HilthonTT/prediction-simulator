@@ -62,7 +62,7 @@ impl Comparison {
         }
 
         let world = world();
-        let outcomes = plan.run(&world.generator, &world.model, &progress)?;
+        let outcomes = plan.run(&world.generator, &world.model, &world.hatched, &progress)?;
         let pair = |estimate: Estimate| (estimate.average, estimate.margin);
         let rules = outcomes.into_iter().map(|outcome| Rule {
             policy: policy_name(outcome.policy),
