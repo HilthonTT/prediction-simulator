@@ -8,7 +8,7 @@ use decision_simulator::{
     sim::{
         experiment::{Plan, Progress},
         generator::Generator,
-        hatchery::Config,
+        hatchery::{Config, WarmLessons},
     },
     tree::Params,
 };
@@ -18,28 +18,37 @@ use std::{
     time::Duration,
 };
 
+/// Reads the options that change the hatchery itself. Its rule, nests and seed stay the usual ones.
+pub fn config(args: &mut Args) -> Result<Config, String> {
+    let usual = Config::default();
+    let care = args.number("care", 100.0 * usual.care_effect, 0.0..=100.0)?;
+    let spread = args.number("spread", 100.0 * usual.care_spread, 0.0..=100.0)?;
+    let lessons = WarmLessons::ALL.map(|lessons| (lessons.name(), lessons));
+    Ok(Config {
+        eggs_a_day: args.number("eggs", usual.eggs_a_day, 0.5..=20.0)?,
+        care_effect: care / 100.0,
+        care_spread: spread / 100.0,
+        drift: args.number("drift", usual.drift, -5.0..=5.0)?,
+        retrain_every: args.number("retrain", 30, 5..=1000)?,
+        window: args.number("window", usual.window, 100..=1600)?,
+        warm_lessons: args.choice("warm-lessons", usual.warm_lessons, &lessons)?,
+        ..usual
+    })
+}
+
 /// Reads the options.
 pub fn plan(args: &mut Args) -> Result<Plan, String> {
-    let usual = Config::default();
     let nests = args.take("nests").unwrap_or("5,10,20".to_owned());
     let nests: Result<_, _> = nests
         .split(',')
         .map(|count| cli::number("every number in --nests", count, 0..=40))
         .collect();
-    let care = args.number("care", 100.0 * usual.care_effect, 0.0..=100.0)?;
     Ok(Plan {
         nests: nests?,
         // Shorter runs end before enough eggs hatch.
         days: args.number("days", 120, 20..=1000)?,
         repeats: args.number("runs", 20, 1..=500)?,
-        config: Config {
-            eggs_a_day: args.number("eggs", usual.eggs_a_day, 0.5..=20.0)?,
-            care_effect: care / 100.0,
-            drift: args.number("drift", usual.drift, -5.0..=5.0)?,
-            retrain_every: args.number("retrain", 30, 5..=1000)?,
-            window: args.number("window", usual.window, 100..=1600)?,
-            ..usual
-        },
+        config: config(args)?,
     })
 }
 
@@ -91,4 +100,10 @@ pub fn run(hatchery: &Hatchery, num_trees: usize, params: &Params, plan: Plan) {
         "Assumes a warm nest saves up to {:.0}% of frail eggs. The data cannot confirm that.",
         100.0 * plan.config.care_effect
     );
+    if plan.config.care_spread > 0.0 {
+        println!(
+            "Care works {:.0} points better for imprinted eggs than for eggs without a nest bond.",
+            100.0 * plan.config.care_spread
+        );
+    }
 }

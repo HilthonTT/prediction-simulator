@@ -33,9 +33,13 @@ Options for simulate
   --runs 20           hatcheries per rule, more is more precise
   --eggs 6            new eggs a day
   --care 70           percent of frail eggs a warm nest saves
+  --spread 0          points that care works better for imprinted eggs than for
+                      eggs without a nest bond
   --drift 0           how much every score moves in 100 days
   --retrain 30        days between two trainings of the retrained model
   --window 400        newest eggs each of those trainings looks at
+  --warm-lessons skip what to learn from eggs that had a nest: skip, naive (how
+                      they hatched) or correct (what they likely were without it)
 
 Options for sweep, on top of those for simulate
   --care 10,30,50     care effects to try, in percent
@@ -111,6 +115,23 @@ impl Args {
             Some(text) => number(&format!("--{name}"), &text, range),
             None => Ok(usual),
         }
+    }
+
+    /// Reads an option with a few possible words.
+    pub fn choice<T: Copy>(
+        &mut self,
+        name: &str,
+        usual: T,
+        options: &[(&str, T)],
+    ) -> Result<T, String> {
+        let Some(text) = self.take(name) else {
+            return Ok(usual);
+        };
+        let found = options.iter().find(|(word, _)| *word == text);
+        found.map(|(_, value)| *value).ok_or_else(|| {
+            let words: Vec<&str> = options.iter().map(|(word, _)| *word).collect();
+            format!("--{name} is one of {}, not '{text}'", words.join(", "))
+        })
     }
 
     /// Call this when a command has taken all it knows. Anything left is a mistake.
