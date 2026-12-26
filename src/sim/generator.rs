@@ -1,5 +1,5 @@
 use crate::{
-    data::{CHECKS, CLASSES, Row, Shares},
+    data::{CHECKS, CLASSES, NEST_BOND, Row, Shares},
     rng::Rng,
 };
 
@@ -95,6 +95,15 @@ impl Generator {
             features[column] = pick(shares, rng) as f64;
         }
         (features, class)
+    }
+
+    /// The average nest bond of a class, from 0 for none to 3 for imprinted.
+    pub fn average_bond(&self, class: usize) -> f64 {
+        let place = OPTIONS.iter().position(|&column| column == NEST_BOND);
+        let shares = &self.kinds[class].options[place.expect("the bond is an option")];
+        (shares.iter().enumerate())
+            .map(|(bond, share)| bond as f64 * share)
+            .sum()
     }
 
     /// How likely each class is for someone who knows the rules behind the eggs.

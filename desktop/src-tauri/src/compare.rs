@@ -1,9 +1,6 @@
 //! Runs many hatcheries to see which rule for handing out nests works best.
 
-use crate::{
-    hatchery::{Settings, policy_name},
-    world::World,
-};
+use crate::{hatchery::Settings, world::World};
 use decision_simulator::sim::experiment::{self, Estimate, Plan};
 use serde::Serialize;
 use std::sync::{Arc, Mutex, atomic::Ordering};
@@ -65,7 +62,7 @@ impl Comparison {
         let outcomes = plan.run(&world.generator, &world.model, &world.hatched, &progress)?;
         let pair = |estimate: Estimate| (estimate.average, estimate.margin);
         let rules = outcomes.into_iter().map(|outcome| Rule {
-            policy: policy_name(outcome.policy),
+            policy: outcome.policy.id(),
             nests: outcome.nests,
             profit: pair(outcome.profit),
             gain: pair(outcome.gain),

@@ -2,7 +2,16 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type Shares = [number, number, number];
-export type Policy = "model" | "retrained" | "learner" | "random" | "oldest" | "nobody" | "perfect";
+export type Policy =
+  | "model"
+  | "retrained"
+  | "learner"
+  | "worth"
+  | "explorer"
+  | "random"
+  | "oldest"
+  | "nobody"
+  | "perfect";
 
 export const CLASSES = ["Thriving", "Frail", "Dormant"] as const;
 export const COLORS = ["var(--thriving)", "var(--frail)", "var(--dormant)"] as const;
@@ -16,6 +25,14 @@ export const POLICIES: Record<Policy, { name: string; about: string }> = {
   learner: {
     name: "The learner",
     about: "A neural network that starts knowing nothing, and learns from every egg that hatches.",
+  },
+  worth: {
+    name: "By coins",
+    about: "The model, but only if saving the egg should earn more than its firewood costs.",
+  },
+  explorer: {
+    name: "Explorer",
+    about: "Weighs the coins too, but has to find out by trying which eggs a warm nest helps.",
   },
   random: { name: "Random", about: "Any egg can get a free nest." },
   oldest: { name: "Oldest first", about: "The egg closest to hatching goes first." },

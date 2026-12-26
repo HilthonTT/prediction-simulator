@@ -1,6 +1,12 @@
-use super::{generator::Generator, queue::Queue};
+use super::{
+    care::{Belief, was_frail},
+    generator::Generator,
+    queue::Queue,
+};
 use crate::{
-    data::{CHECKS, CLASSES, Row, STAGES, Shares, most_likely},
+    data::{
+        CHECKS, CLASSES, FRAIL, NEST_BOND, NEST_BONDS, Row, STAGES, Shares, THRIVING, most_likely,
+    },
     ensemble::Ensemble,
     network::Learner,
     rng::Rng,
@@ -9,9 +15,6 @@ use std::{
     collections::{BTreeMap, VecDeque},
     sync::Arc,
 };
-
-const THRIVING: usize = 0;
-const FRAIL: usize = 1;
 
 /// Days after arrival when each round of four checkups is due.
 const ROUND_DAYS: [f64; STAGES.len()] = [1.0, 4.0, 7.0, 10.0];
@@ -41,20 +44,42 @@ pub enum Policy {
     Retrained,
     /// A neural network that starts knowing nothing, and learns from every egg that hatches.
     Learner,
-    /// Knows the real outcome of every egg. Shows the most a model could do.
+    /// The model, but an egg only gets a nest if that should earn more than its wood costs.
+    Worth,
+    /// The same, but it has to find out how well care works by trying.
+    Explorer,
+    /// Knows the real outcome of every egg, and how well care works. Shows the most coins that
+    /// anyone could earn.
     Perfect,
 }
 
 impl Policy {
-    pub const ALL: [Policy; 7] = [
+    pub const ALL: [Policy; 9] = [
         Policy::Nobody,
         Policy::Random,
         Policy::Oldest,
         Policy::Model,
         Policy::Retrained,
         Policy::Learner,
+        Policy::Worth,
+        Policy::Explorer,
         Policy::Perfect,
     ];
+
+    /// How to type it.
+    pub fn id(self) -> &'static str {
+        match self {
+            Policy::Nobody => "nobody",
+            Policy::Random => "random",
+            Policy::Oldest => "oldest",
+            Policy::Model => "model",
+            Policy::Retrained => "retrained",
+            Policy::Learner => "learner",
+            Policy::Worth => "worth",
+            Policy::Explorer => "explorer",
+            Policy::Perfect => "perfect",
+        }
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -64,7 +89,33 @@ impl Policy {
             Policy::Model => "Model picks",
             Policy::Retrained => "Retrained model",
             Policy::Learner => "Learner picks",
+            Policy::Worth => "Worth the wood",
+            Policy::Explorer => "Explorer picks",
             Policy::Perfect => "Perfect knowledge",
+        }
+    }
+}
+
+/// What to learn from eggs that had a warm nest. Care may have changed how they hatched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WarmLessons {
+    /// Nothing. But the nests go to frail eggs, so those become rare among the examples.
+    Skip,
+    /// How they hatched. Then the scores of a saved egg seem to mean that it thrives.
+    Naive,
+    /// What they would have been without a nest, as far as anyone can tell.
+    Correct,
+}
+
+impl WarmLessons {
+    pub const ALL: [WarmLessons; 3] = [WarmLessons::Skip, WarmLessons::Naive, WarmLessons::Correct];
+
+    /// How to type it.
+    pub fn name(self) -> &'static str {
+        match self {
+            WarmLessons::Skip => "skip",
+            WarmLessons::Naive => "naive",
+            WarmLessons::Correct => "correct",
         }
     }
 }
@@ -113,6 +164,9 @@ pub struct Config {
     pub min_frail: f64,
     /// Chance that a frail egg thrives after enough warm days. Made up, as the data has no care.
     pub care_effect: f64,
+    /// How much better care works for an imprinted egg than for one without a nest bond. The
+    /// average frail egg keeps the effect above.
+    pub care_spread: f64,
     /// Warm days needed for the full effect. Fewer days help less.
     pub warm_days: f64,
     /// Chance that a keeper skips one score.
@@ -124,6 +178,7 @@ pub struct Config {
     pub retrain_every: usize,
     /// How many of the newest eggs a training looks at. Fewer follow a changing world faster.
     pub window: usize,
+    pub warm_lessons: WarmLessons,
 }
 
 impl Default for Config {
@@ -136,12 +191,14 @@ impl Default for Config {
             policy: Policy::Model,
             min_frail: 0.4,
             care_effect: 0.7,
+            care_spread: 0.0,
             warm_days: 5.0,
             skip_chance: 0.03,
             vendor: Vendor::Caravan,
             drift: 0.0,
             retrain_every: 0,
             window: 400,
+            warm_lessons: WarmLessons::Skip,
         }
     }
 }
@@ -187,6 +244,11 @@ impl Egg {
 
     pub fn learner_shares(&self) -> &Shares {
         &self.learner[self.learner.len() - 1]
+    }
+
+    /// Its nest bond, from 0 for none to 3 for imprinted.
+    pub fn bond(&self) -> usize {
+        self.known[NEST_BOND] as usize
     }
 
     /// How far it is, from 0 on arrival to 1 when it hatches.
@@ -246,6 +308,10 @@ pub struct Simulation {
     pub hatchlings: Vec<Hatchling>,
     pub days: Vec<Day>,
     pub totals: Totals,
+    /// How well care seems to work for each nest bond.
+    pub care: [Belief; NEST_BONDS.len()],
+    /// The effects the explorer goes by today.
+    tries: [f64; NEST_BONDS.len()],
     /// The newest eggs with a known outcome, for the next training.
     lessons: VecDeque<Row>,
     retrain_due: bool,
@@ -253,6 +319,7 @@ pub struct Simulation {
     next_id: u32,
     egg_rng: Rng,
     policy_rng: Rng,
+    lesson_rng: Rng,
 }
 
 impl Simulation {
@@ -281,6 +348,8 @@ impl Simulation {
             hatchlings: Vec::new(),
             days: Vec::new(),
             totals: Totals::default(),
+            care: Default::default(),
+            tries: Default::default(),
             lessons: lessons[lessons.len().saturating_sub(config.window)..]
                 .iter()
                 .cloned()
@@ -290,6 +359,7 @@ impl Simulation {
             next_id: 1,
             egg_rng: Rng::new(config.seed),
             policy_rng: Rng::new(config.seed ^ 0x5EED),
+            lesson_rng: Rng::new(config.seed ^ 0x1E55),
             config,
         }
     }
@@ -442,16 +512,22 @@ impl Simulation {
         if let Some(nest) = egg.nest {
             self.nests[nest] = None;
         }
-        let chance = self.config.care_effect * self.warmth_effect(egg.warm);
+        let chance = self.care_for(egg.bond()) * self.warmth_effect(egg.warm);
         let saved = egg.fate == FRAIL && egg.luck < chance;
         let outcome = if saved { THRIVING } else { egg.fate };
 
         let guesses = [egg.learner_shares(), egg.shares()];
         let right = guesses.map(|shares| most_likely(shares) == egg.fate);
         self.totals.last_guesses.push(right);
-        if egg.warm == 0.0 {
-            // Care changes outcomes, so only eggs without it show what the scores mean.
-            self.learner.hatched(&egg.known, outcome);
+        if let Some(label) = self.lesson(&egg, outcome) {
+            self.learner.hatched(&egg.known, label);
+            if self.config.retrain_every > 0 {
+                self.lessons
+                    .push_back((self.model.filled(&egg.known), label));
+                while self.lessons.len() > self.config.window {
+                    self.lessons.pop_front();
+                }
+            }
         }
 
         self.money += PRICES[outcome];
@@ -460,19 +536,72 @@ impl Simulation {
         if egg.warm > 0.0 {
             self.totals.warmed += 1;
             self.totals.warmed_frail += usize::from(egg.fate == FRAIL);
-        } else if self.config.retrain_every > 0 {
-            // Care changes outcomes, so only eggs without it show what the scores mean.
-            let row = (self.model.filled(&egg.known), outcome);
-            self.lessons.push_back(row);
-            while self.lessons.len() > self.config.window {
-                self.lessons.pop_front();
-            }
+            let (shares, warmth) = (*self.judged_by(&egg), self.warmth_effect(egg.warm));
+            self.care[egg.bond()].learn(&shares, warmth, outcome);
         }
         self.hatchlings.push(Hatchling {
             egg,
             outcome,
             day: self.now,
         });
+    }
+
+    /// The outcome to learn from an egg, if any.
+    fn lesson(&mut self, egg: &Egg, outcome: usize) -> Option<usize> {
+        if egg.warm == 0.0 {
+            return Some(outcome);
+        }
+        match self.config.warm_lessons {
+            WarmLessons::Skip => None,
+            WarmLessons::Naive => Some(outcome),
+            // Only an egg that thrives can owe that to its nest.
+            WarmLessons::Correct if outcome == THRIVING => {
+                let saved = self.care[egg.bond()].average() * self.warmth_effect(egg.warm);
+                let frail = was_frail(self.judged_by(egg), saved);
+                let was_frail = self.lesson_rng.unit() < frail;
+                Some(if was_frail { FRAIL } else { THRIVING })
+            }
+            WarmLessons::Correct => Some(outcome),
+        }
+    }
+
+    /// The last guess of whoever hands out the nests. Rules without a guess use the model's.
+    pub fn judged_by<'a>(&self, egg: &'a Egg) -> &'a Shares {
+        if self.config.policy == Policy::Learner {
+            egg.learner_shares()
+        } else {
+            egg.shares()
+        }
+    }
+
+    /// The chance that enough warm days save a frail egg with this nest bond.
+    pub fn care_for(&self, bond: usize) -> f64 {
+        let usual = self.generator.average_bond(FRAIL);
+        let closer = (bond as f64 - usual) / (NEST_BONDS.len() - 1) as f64;
+        (self.config.care_effect + self.config.care_spread * closer).clamp(0.0, 1.0)
+    }
+
+    /// The care effect that the rule goes by.
+    pub fn expected_care(&self, bond: usize) -> f64 {
+        match self.config.policy {
+            Policy::Explorer => self.care[bond].average(),
+            Policy::Perfect => self.care_for(bond),
+            _ => self.config.care_effect,
+        }
+    }
+
+    /// Days in which this egg can still get warm. An egg about to hatch has none.
+    fn days_left(&self, egg: &Egg) -> f64 {
+        (egg.arrived + DAYS_TO_HATCH - self.now).floor()
+    }
+
+    /// Coins a nest should bring in for an egg, less the wood it burns.
+    pub fn worth(&self, egg: &Egg, frail: f64, care: f64) -> f64 {
+        let days = (self.config.warm_days - egg.warm).min(self.days_left(egg));
+        let days = days.max(0.0);
+        let warmer = self.warmth_effect(egg.warm + days) - self.warmth_effect(egg.warm);
+        let saved = frail * care * warmer * (PRICES[THRIVING] - PRICES[FRAIL]);
+        saved - days * WOOD_A_DAY * self.config.vendor.price()
     }
 
     fn evening(&mut self) {
@@ -487,8 +616,14 @@ impl Simulation {
             }
         }
         self.empty_nests();
-        self.order_wood();
+        if self.config.policy == Policy::Explorer {
+            // Thompson sampling: act on one possible effect a day. What it is unsure about gets
+            // tried now and then, and what surely does not work is left alone.
+            let rng = &mut self.policy_rng;
+            self.tries = self.care.each_ref().map(|belief| belief.draw(rng));
+        }
         self.fill_nests();
+        self.order_wood();
 
         self.days.push(Day {
             day: self.now,
@@ -516,11 +651,9 @@ impl Simulation {
     }
 
     fn order_wood(&mut self) {
-        if self.config.policy == Policy::Nobody {
-            return;
-        }
         let vendor = self.config.vendor;
-        let a_day = self.config.nests as f64 * WOOD_A_DAY;
+        // Empty nests stay cold.
+        let a_day = self.nests.iter().flatten().count() as f64 * WOOD_A_DAY;
         let wanted = a_day * (WOOD_DAYS + vendor.days());
         let missing = wanted - self.wood - self.wood_coming;
         // Orders come in loads of at least two days.
@@ -547,15 +680,13 @@ impl Simulation {
     }
 
     fn choose(&mut self) -> Option<u32> {
-        // An egg about to hatch gets no warm day anymore.
-        let days_left = |egg: &Egg| (egg.arrived + DAYS_TO_HATCH - self.now).floor();
         let free: Vec<&Egg> = self
             .eggs
             .values()
-            .filter(|egg| egg.nest.is_none() && days_left(egg) >= 1.0)
+            .filter(|egg| egg.nest.is_none() && self.days_left(egg) >= 1.0)
             .filter(|egg| egg.warm < self.config.warm_days)
             .collect();
-        let effect = |egg: &Egg| self.warmth_effect(egg.warm + days_left(egg));
+        let effect = |egg: &Egg| self.warmth_effect(egg.warm + self.days_left(egg));
         let best = |worth: &dyn Fn(&Egg) -> f64| {
             free.iter()
                 .map(|egg| (worth(egg), egg.id))
@@ -583,9 +714,17 @@ impl Simulation {
                 }
                 frail * effect(egg)
             }),
+            Policy::Worth => best(&|egg| {
+                let care = self.config.care_effect;
+                self.worth(egg, egg.shares()[FRAIL], care)
+            }),
+            Policy::Explorer => best(&|egg| {
+                let care = self.tries[egg.bond()];
+                self.worth(egg, egg.shares()[FRAIL], care)
+            }),
             Policy::Perfect => best(&|egg| {
                 let frail = if egg.fate == FRAIL { 1.0 } else { 0.0 };
-                frail * effect(egg)
+                self.worth(egg, frail, self.care_for(egg.bond()))
             }),
         }
     }
@@ -628,10 +767,82 @@ mod tests {
         };
         assert!(sims.iter().all(|sim| fates(sim) == fates(&sims[0])));
 
-        let [nobody, random, _, chosen, _, learner, perfect] = sims.map(|sim| sim.totals.saved);
+        let [nobody, random, _, chosen, _, learner, _, _, perfect] =
+            sims.map(|sim| sim.totals.saved);
         assert_eq!(nobody, 0);
         assert!(random < chosen && chosen <= perfect);
         assert!(random < learner && learner <= perfect);
+    }
+
+    #[test]
+    fn nests_stay_empty_when_care_costs_more_than_it_saves() {
+        let (generator, model, rows) = parts();
+        let run = |policy| {
+            let config = Config {
+                policy,
+                care_effect: 0.0,
+                ..Config::default()
+            };
+            let mut sim = Simulation::new(config, generator.clone(), model.clone(), &rows);
+            sim.advance_to(200.0);
+            sim
+        };
+        assert_eq!(run(Policy::Worth).totals.warmed, 0);
+        // It has to try a few before it knows.
+        let explorer = run(Policy::Explorer).totals.warmed;
+        assert!(explorer > 0 && explorer < run(Policy::Model).totals.warmed / 3);
+    }
+
+    #[test]
+    fn the_explorer_finds_out_which_eggs_care_helps() {
+        let (generator, model, rows) = parts();
+        let run = |policy, seed| {
+            let config = Config {
+                seed,
+                policy,
+                care_effect: 0.3,
+                care_spread: 0.6,
+                ..Config::default()
+            };
+            let mut sim = Simulation::new(config, generator.clone(), model.clone(), &rows);
+            sim.advance_to(300.0);
+            sim
+        };
+        let sim = run(Policy::Explorer, 1);
+        assert!(sim.care_for(0) < sim.care_for(3));
+        assert!(sim.care[0].average() + 0.2 < sim.care[3].average());
+
+        let coins = |policy| -> f64 { (1..=5).map(|seed| run(policy, seed).money).sum() };
+        assert!(coins(Policy::Explorer) > coins(Policy::Worth));
+        assert!(coins(Policy::Perfect) > coins(Policy::Explorer));
+    }
+
+    #[test]
+    fn warmed_eggs_teach_what_they_are_told_to() {
+        let (generator, model, rows) = parts();
+        let run = |warm_lessons| {
+            let config = Config {
+                warm_lessons,
+                ..Config::default()
+            };
+            let mut sim = Simulation::new(config, generator.clone(), model.clone(), &rows);
+            sim.advance_to(150.0);
+            sim
+        };
+        let skip = run(WarmLessons::Skip);
+        assert_eq!(
+            skip.learner.seen + skip.totals.warmed,
+            skip.hatchlings.len()
+        );
+
+        // Over all warmed eggs, the corrected labels hold about as many frail eggs as there were.
+        let mut sim = run(WarmLessons::Correct);
+        assert_eq!(sim.learner.seen, sim.hatchlings.len());
+        let hatchlings = std::mem::take(&mut sim.hatchlings);
+        let warmed = hatchlings.iter().filter(|h| h.egg.warm > 0.0);
+        let labels = warmed.map(|h| sim.lesson(&h.egg, h.outcome));
+        let frail = labels.filter(|label| *label == Some(FRAIL)).count();
+        assert!(frail.abs_diff(sim.totals.warmed_frail) < sim.totals.warmed / 8);
     }
 
     #[test]

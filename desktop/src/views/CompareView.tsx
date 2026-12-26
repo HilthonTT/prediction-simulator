@@ -17,7 +17,16 @@ const LENGTHS = [
   { value: 80, name: "Precise" },
 ];
 const DAYS = 120;
-const RULES: Policy[] = ["perfect", "model", "retrained", "learner", "random", "oldest"];
+const RULES: Policy[] = [
+  "perfect",
+  "model",
+  "worth",
+  "explorer",
+  "retrained",
+  "learner",
+  "random",
+  "oldest",
+];
 
 const MEASURES = {
   saved: { name: "Eggs saved", title: "Frail eggs saved, out of every 100 hatched" },
@@ -30,6 +39,8 @@ const STYLES: Record<Policy, { color: string; dash?: string; width: number }> = 
   model: { color: "var(--accent-line)", width: 3.5 },
   retrained: { color: "var(--accent-line)", width: 1.5 },
   learner: { color: "var(--accent-line)", dash: "6 5", width: 2.5 },
+  worth: { color: "var(--muted)", width: 1.5 },
+  explorer: { color: "var(--muted)", dash: "6 5", width: 2 },
   perfect: { color: "var(--text)", dash: "6 5", width: 2 },
   random: { color: "var(--faint)", width: 2 },
   oldest: { color: "var(--faint)", dash: "1.5 5", width: 2.5 },
@@ -54,7 +65,7 @@ export function CompareView({ active, settings }: { active: boolean; settings: S
 
   const run = async () => {
     setProgress(0);
-    setRuns(repeats * 42);
+    setRuns(repeats * 54);
     const answer = await api.compare(settings, repeats, DAYS);
     if (answer) {
       setRules(answer);

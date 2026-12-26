@@ -45,7 +45,7 @@ impl Default for Settings {
         let config = Config::default();
         Settings {
             seed: config.seed,
-            policy: policy_name(config.policy).to_owned(),
+            policy: config.policy.id().to_owned(),
             eggs_a_day: config.eggs_a_day,
             keepers: config.keepers,
             nests: config.nests,
@@ -61,23 +61,11 @@ impl Default for Settings {
     }
 }
 
-pub fn policy_name(policy: Policy) -> &'static str {
-    match policy {
-        Policy::Nobody => "nobody",
-        Policy::Random => "random",
-        Policy::Oldest => "oldest",
-        Policy::Model => "model",
-        Policy::Retrained => "retrained",
-        Policy::Learner => "learner",
-        Policy::Perfect => "perfect",
-    }
-}
-
 impl Settings {
     /// Keeps every number in a range the simulation can handle.
     pub fn config(&self) -> Config {
-        let policies = Policy::ALL.into_iter();
-        let policy = policies.clone().find(|p| policy_name(*p) == self.policy);
+        let mut policies = Policy::ALL.into_iter();
+        let policy = policies.find(|policy| policy.id() == self.policy);
         Config {
             seed: self.seed,
             policy: policy.unwrap_or(Policy::Model),
@@ -96,6 +84,7 @@ impl Settings {
             drift: self.drift.clamp(-5.0, 5.0),
             retrain_every: self.retrain_every,
             window: self.window.clamp(100, 1600),
+            ..Config::default()
         }
     }
 }

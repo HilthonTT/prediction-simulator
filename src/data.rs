@@ -5,6 +5,8 @@ use std::{collections::HashMap, error::Error, fs};
 pub type Row = (Vec<f64>, usize);
 
 pub const CLASSES: [&str; 3] = ["Thriving", "Frail", "Dormant"];
+pub const THRIVING: usize = 0;
+pub const FRAIL: usize = 1;
 
 /// How likely each class is. The shares add up to 1.
 pub type Shares = [f64; CLASSES.len()];
@@ -17,12 +19,15 @@ pub fn most_likely(shares: &Shares) -> usize {
 /// The first 16 features are checkup scores, the rest are traits.
 pub const CHECKS: usize = 16;
 
+/// The column with the nest bond, from none to imprinted.
+pub const NEST_BOND: usize = CHECKS + 1;
+
 /// Checkups come in rounds of four. Most incubating eggs still miss the later rounds.
 pub const STAGES: [usize; 4] = [4, 8, 12, CHECKS];
 
 // Text values become their position in these lists.
 pub const SHELL_PATTERNS: [&str; 4] = ["Smooth", "Ridged", "Speckled", "Cracked"];
-const NEST_BONDS: [&str; 4] = ["None", "Loose", "Close", "Imprinted"];
+pub const NEST_BONDS: [&str; 4] = ["None", "Loose", "Close", "Imprinted"];
 const YOLK_GLOWS: [&str; 4] = ["Golden", "Teal", "Rose", "Pale"];
 
 pub struct Hatchery {
