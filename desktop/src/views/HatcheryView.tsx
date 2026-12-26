@@ -9,6 +9,7 @@ import {
   percent,
   POLICIES,
   whole,
+  WORLDS,
   type EggView,
   type Shares,
   type Why,
@@ -17,6 +18,7 @@ import {
   type SmallEgg,
   type Snapshot,
 } from "../api";
+import { CareBands } from "../parts/Care";
 import { LineChart, useWidth } from "../parts/Chart";
 import {
   BUTTON,
@@ -32,6 +34,7 @@ import {
   TITLE,
 } from "../parts/Controls";
 import { Egg, Hatchling, Nest, shellColor } from "../parts/Egg";
+import { Lines, Log } from "../parts/Log";
 import { Dot, Legend, ShareBars } from "../parts/Shares";
 import { Reasons, WhatIf } from "../parts/Why";
 
@@ -47,6 +50,13 @@ const SPEEDS = [
   { value: 6, name: "Fast" },
 ];
 
+const PANELS = [
+  { value: "results", name: "Results", title: "Results (R)" },
+  { value: "care", name: "Care", title: "What nests do (C)" },
+  { value: "log", name: "Log", title: "What happened (L)" },
+] as const;
+type Panel = (typeof PANELS)[number]["value"];
+
 type Props = {
   active: boolean;
   settings: Settings;
@@ -60,6 +70,7 @@ export function HatcheryView({ active, settings, onSettings }: Props) {
   const [selected, setSelected] = useState<number | null>(null);
   const [egg, setEgg] = useState<EggView | null>(null);
   const [open, setOpen] = useState(false);
+  const [panel, setPanel] = useState<Panel>("results");
   const [slow, setSlow] = useState(false);
   const running = active && playing && snapshot !== null;
 
@@ -138,6 +149,12 @@ export function HatcheryView({ active, settings, onSettings }: Props) {
         event.preventDefault();
         setPlaying((playing) => !playing);
       }
+      const next = { r: "results", c: "care", l: "log" }[event.key];
+      if (next && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        setPanel(next as Panel);
+        setSelected(null);
+        setOpen(false);
+      }
     };
     addEventListener("keydown", press);
     return () => removeEventListener("keydown", press);
@@ -147,13 +164,13 @@ export function HatcheryView({ active, settings, onSettings }: Props) {
     onSettings(settings);
     configure(settings);
   };
-  // Replays the same eggs with the other rule, or the results of both would mix.
-  const choose = (policy: Policy) => {
-    const next = { ...settings, policy };
+  // Replays the same eggs in the other world or with the other rule, or the results would mix.
+  const replay = (next: Settings) => {
     onSettings(next);
     setSelected(null);
     start(next, true);
   };
+  const choose = (policy: Policy) => replay({ ...settings, policy });
   const restart = () => {
     setSelected(null);
     start(settings, false);
@@ -201,17 +218,24 @@ export function HatcheryView({ active, settings, onSettings }: Props) {
                   .filter(([value]) => value !== "retrained")
                   .map(([value, { name }]) => ({ value: value as Policy, name }))}
                 onChange={choose}
+                wrap
               />
             </div>
             <p className={`mt-2 ${SMALL}`}>
               {POLICIES[settings.policy].about} Every rule gets the same eggs.
             </p>
           </div>
+          <Stats snapshot={snapshot} />
           <Scene snapshot={snapshot} selected={selected} still={!running} onSelect={select} />
         </div>
         <aside className="flex min-h-0 flex-col gap-4 overflow-y-auto pr-1 pb-8 [scrollbar-gutter:stable]">
           {open ? (
-            <SettingsPanel settings={settings} onChange={change} onClose={() => setOpen(false)} />
+            <SettingsPanel
+              settings={settings}
+              onChange={change}
+              onReplay={replay}
+              onClose={() => setOpen(false)}
+            />
           ) : egg ? (
             <EggPanel
               key={egg.id}
@@ -221,11 +245,65 @@ export function HatcheryView({ active, settings, onSettings }: Props) {
               onClose={() => setSelected(null)}
             />
           ) : (
-            <Results snapshot={snapshot} onSelect={select} />
+            <>
+              <Tabs
+                label="What to see"
+                value={panel}
+                options={[...PANELS]}
+                onChange={setPanel}
+                wide
+              />
+              {panel === "results" && <Results snapshot={snapshot} onSelect={select} />}
+              {panel === "care" && (
+                <section className={`${CARD} grid gap-3`}>
+                  <h3 className={TITLE}>Frail eggs a warm nest saves</h3>
+                  <CareBands care={snapshot.care} used={settings.policy === "explorer"} />
+                </section>
+              )}
+              {panel === "log" && (
+                <section className={`${CARD} grid grid-cols-[minmax(0,1fr)] gap-4`}>
+                  <Log snapshot={snapshot} onSelect={select} />
+                </section>
+              )}
+            </>
           )}
         </aside>
       </div>
     </>
+  );
+}
+
+/** The numbers to keep an eye on, whatever the panel on the right shows. */
+function Stats({ snapshot }: { snapshot: Snapshot }) {
+  const used = snapshot.eggs.filter((egg) => egg.nest !== null).length;
+  const frail = snapshot.saved + snapshot.hatched[1];
+  const stats = [
+    ["Frail eggs saved", snapshot.saved, `of ${frail}`],
+    ["Coins", whole(snapshot.money), ""],
+    [
+      "Emberwood",
+      whole(snapshot.wood),
+      used ? `${Math.round(snapshot.wood / (3 * used))} days` : "",
+    ],
+    ["Eggs hatched", snapshot.hatched.reduce((a, b) => a + b), ""],
+  ];
+  return (
+    <dl className="grid grid-cols-4 rounded-card border border-border bg-surface">
+      {stats.map(([name, value, note]) => (
+        <div
+          key={name}
+          className="border-border px-5 py-3 whitespace-nowrap not-first:border-l max-[1100px]:px-4"
+        >
+          <dt className="text-[13px] text-faint">{name}</dt>
+          <dd className="text-xl font-semibold tracking-tight">
+            {value}
+            <span className="ml-1.5 text-[13px] font-normal tracking-normal text-faint">
+              {note}
+            </span>
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -360,14 +438,15 @@ function Results({ snapshot, onSelect }: { snapshot: Snapshot; onSelect: (id: nu
   const [judged, right] = snapshot.judged[snapshot.judged.length - 1];
   return (
     <>
-      <section className={CARD}>
-        <h3 className="text-muted">Frail eggs saved</h3>
-        <p className="mt-1 mb-3 text-4xl font-semibold tracking-tight">
-          {snapshot.saved}
-          <span className="text-lg font-normal tracking-normal text-faint"> of {frail}</span>
-        </p>
+      <section className={`${CARD} grid gap-3`}>
+        <h3 className="flex justify-between text-muted">
+          Frail eggs saved
+          <span className="font-medium text-text">
+            {percent(snapshot.saved / Math.max(1, frail))}
+          </span>
+        </h3>
         <Meter part={snapshot.saved / Math.max(1, frail)} color="var(--accent-line)" />
-        {total === 0 && <p className={`mt-3 ${SMALL}`}>The first eggs hatch on day 14.</p>}
+        {total === 0 && <p className={SMALL}>The first eggs hatch on day 14.</p>}
       </section>
       <section className={`${CARD} grid gap-3`}>
         <h3 className={TITLE}>
@@ -435,9 +514,7 @@ function Results({ snapshot, onSelect }: { snapshot: Snapshot; onSelect: (id: nu
         </section>
       )}
       <section className={CARD}>
-        <h3 className={`mb-3 ${TITLE}`}>
-          Coins <span className="font-normal text-faint">{whole(snapshot.money)}</span>
-        </h3>
+        <h3 className={`mb-3 ${TITLE}`}>Coins</h3>
         <LineChart
           label="Coins over time"
           height={130}
@@ -493,7 +570,12 @@ function EggPanel(props: {
     ["Checks known", `${egg.known} of ${egg.checks}`],
     ["Warm days", `${egg.warm}${egg.nested ? ", in a nest now" : ""}`],
     ["Shell", egg.shell],
+    ["Nest bond", egg.bond],
   ];
+  if (egg.worth !== null) {
+    const coins = Math.round(egg.worth);
+    facts.unshift(["A nest should earn", `${coins < 0 ? "−" : ""}${Math.abs(coins)} coins`]);
+  }
   return (
     <section className={`${CARD} grid grid-cols-[minmax(0,1fr)] gap-5`}>
       <PanelTitle title={`Egg ${egg.id}`} onClose={props.onClose} />
@@ -574,6 +656,10 @@ function EggPanel(props: {
           </div>
         ))}
       </dl>
+      <div>
+        <h3 className={`mb-2 ${TITLE}`}>Its story</h3>
+        <Lines lines={egg.story} sameEgg />
+      </div>
     </section>
   );
 }
@@ -593,16 +679,66 @@ function PanelTitle({ title, onClose }: { title: string; onClose: () => void }) 
   );
 }
 
+const LESSONS: Record<Settings["warmLessons"], { name: string; about: string }> = {
+  skip: { name: "No", about: "A nest may have changed how they hatched, so leave them out." },
+  naive: {
+    name: "As is",
+    about: "A trap: saved eggs teach that frail scores mean Thriving.",
+  },
+  correct: {
+    name: "Corrected",
+    about: "Guess what they would have been without a nest, and learn from that.",
+  },
+};
+
+/** The world that these settings are, if they are one. */
+function world(settings: Settings) {
+  return WORLDS.find((world) => {
+    const same = { ...DEFAULTS, ...world.settings };
+    return Object.entries(same).every(
+      ([key, value]) =>
+        key === "policy" || key === "seed" || settings[key as keyof Settings] === value,
+    );
+  });
+}
+
 function SettingsPanel(props: {
   settings: Settings;
   onChange: (settings: Settings) => void;
+  /** For changes that only make sense from the first day on. */
+  onReplay: (settings: Settings) => void;
   onClose: () => void;
 }) {
   const { settings } = props;
   const set = (part: Partial<Settings>) => props.onChange({ ...settings, ...part });
+  const now = world(settings);
   return (
     <section className={`${CARD} grid grid-cols-[minmax(0,1fr)] gap-5`}>
       <PanelTitle title="Settings" onClose={props.onClose} />
+      <div className="grid gap-2">
+        <h3>World</h3>
+        <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="World">
+          {WORLDS.map(({ name, settings: world }) => (
+            <button
+              key={name}
+              role="radio"
+              aria-checked={name === now?.name}
+              className="h-8 rounded-pill bg-raised text-[13px] text-muted transition-colors duration-150 hover:bg-hover hover:text-text aria-checked:bg-accent-bg aria-checked:text-accent-fg"
+              onClick={() =>
+                props.onReplay({
+                  ...DEFAULTS,
+                  policy: settings.policy,
+                  seed: settings.seed,
+                  ...world,
+                })
+              }
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+        <p className={SMALL}>{now?.about ?? "Your own mix of the settings below."}</p>
+      </div>
       <Slider
         label="Warm nests"
         value={settings.nests}
@@ -636,6 +772,16 @@ function SettingsPanel(props: {
           step={0.05}
           format={percent}
           onChange={(careEffect) => set({ careEffect })}
+        />
+        <Slider
+          label="Depends on the nest bond"
+          hint="How much more care does for an imprinted egg than for one without a bond."
+          value={settings.careSpread}
+          min={0}
+          max={1}
+          step={0.05}
+          format={(spread) => (spread ? `${Math.round(100 * spread)} points` : "no")}
+          onChange={(careSpread) => set({ careSpread })}
         />
         <Slider
           label="Warm days an egg needs"
@@ -691,6 +837,20 @@ function SettingsPanel(props: {
           step={100}
           onChange={(window) => set({ window })}
         />
+        <div className="my-5 grid gap-2">
+          <h3>Learn from eggs that had a nest</h3>
+          <Tabs
+            label="Learn from eggs that had a nest"
+            value={settings.warmLessons}
+            options={Object.entries(LESSONS).map(([value, { name }]) => ({
+              value: value as Settings["warmLessons"],
+              name,
+            }))}
+            onChange={(warmLessons) => set({ warmLessons })}
+            wide
+          />
+          <p className={SMALL}>{LESSONS[settings.warmLessons].about}</p>
+        </div>
         <label className="flex gap-3">
           <input
             type="checkbox"

@@ -33,6 +33,30 @@ const STEPS = [
       </div>
     ),
   },
+  {
+    title: "Does care even help?",
+    text: "Nobody knows how well a nest works. The explorer finds out by trying. Watch it learn under Care, and read what happened in the Log.",
+    picture: (
+      <div className="grid w-60 gap-6">
+        {[
+          [10, 35, 22],
+          [45, 80, 64],
+          [78, 98, 90],
+        ].map(([low, high, best]) => (
+          <span key={low} className="relative h-2.5 rounded-pill bg-raised">
+            <span
+              className="absolute inset-y-0 rounded-pill bg-accent/45"
+              style={{ left: `${low}%`, right: `${100 - high}%` }}
+            />
+            <span
+              className="absolute -top-[3px] -ml-2 size-4 rounded-full bg-accent-line"
+              style={{ left: `${best}%` }}
+            />
+          </span>
+        ))}
+      </div>
+    ),
+  },
 ];
 
 export function Intro({ onDone }: { onDone: () => void }) {

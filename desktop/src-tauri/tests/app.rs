@@ -11,6 +11,8 @@ fn answers_every_question_of_the_window() {
     app.tick(5.0);
     assert!(app.egg(1).is_some() && app.egg(1_000_000).is_none());
     assert!(app.why(1).is_some() && app.why(1_000_000).is_none());
+    assert!(app.log(None).len() > app.log(Some("supplies")).len());
+    assert!(!app.log(Some("supplies")).is_empty() && app.log(Some("weather")).is_empty());
     let without_changes = app.what_if(1, &[]).unwrap();
     assert_ne!(app.what_if(1, &[Some(1.0); 16]).unwrap(), without_changes);
     app.configure(&Settings {

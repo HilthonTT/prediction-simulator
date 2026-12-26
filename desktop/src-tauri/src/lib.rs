@@ -9,7 +9,7 @@ pub mod world;
 use compare::{Comparison, Progress, Rule};
 use decision_simulator::data::Shares;
 use forest::{ForestView, TreeView};
-use hatchery::{EggView, Hatchery, Settings, Snapshot, Why};
+use hatchery::{EggView, Hatchery, Line, Settings, Snapshot, Why};
 use models::{DecisionMap, ModelsView};
 use std::sync::{Mutex, OnceLock};
 use tauri::State;
@@ -59,6 +59,10 @@ impl App {
 
     pub fn egg(&self, id: u32) -> Option<EggView> {
         self.with_hatchery(|hatchery| hatchery.egg(id))
+    }
+
+    pub fn log(&self, topic: Option<&str>) -> Vec<Line> {
+        self.with_hatchery(|hatchery| hatchery.log(topic))
     }
 
     pub fn why(&self, id: u32) -> Option<Why> {
@@ -122,6 +126,11 @@ fn egg(app: State<App>, id: u32) -> Option<EggView> {
 }
 
 #[tauri::command(async)]
+fn log(app: State<App>, topic: Option<String>) -> Vec<Line> {
+    app.log(topic.as_deref())
+}
+
+#[tauri::command(async)]
 fn why(app: State<App>, id: u32) -> Option<Why> {
     app.why(id)
 }
@@ -174,6 +183,7 @@ pub fn run() {
             tick,
             configure,
             egg,
+            log,
             why,
             what_if,
             forest,

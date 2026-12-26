@@ -2,11 +2,14 @@
 
 use crate::{forest::number, world::World};
 use decision_simulator::{
-    data::{self, CHECKS, Row, SHELL_PATTERNS, Shares},
+    data::{self, CHECKS, FRAIL, NEST_BONDS, Row, SHELL_PATTERNS, Shares},
     ensemble::{Ensemble, TREES},
     explain::explain,
     rng::Rng,
-    sim::hatchery::{Config, DAYS_TO_HATCH, Egg, Policy, Simulation, Vendor},
+    sim::{
+        hatchery::{Config, DAYS_TO_HATCH, Egg, Policy, Simulation, Vendor, WarmLessons},
+        log::Entry,
+    },
     tree::Params,
 };
 use serde::{Deserialize, Serialize};
@@ -18,6 +21,8 @@ const POINTS: usize = 80;
 const NEWEST: usize = 8;
 /// Eggs per point in the chart of the learner.
 const LESSON: usize = 50;
+/// Lines of the log to show.
+const LINES: usize = 80;
 /// Eggs that a guess is compared with to explain it.
 const OTHERS: usize = 200;
 
@@ -32,12 +37,14 @@ pub struct Settings {
     pub nests: usize,
     pub min_frail: f64,
     pub care_effect: f64,
+    pub care_spread: f64,
     pub warm_days: f64,
     pub skip_chance: f64,
     pub fast_wood: bool,
     pub drift: f64,
     pub retrain_every: usize,
     pub window: usize,
+    pub warm_lessons: String,
 }
 
 impl Default for Settings {
@@ -51,12 +58,14 @@ impl Default for Settings {
             nests: config.nests,
             min_frail: config.min_frail,
             care_effect: config.care_effect,
+            care_spread: config.care_spread,
             warm_days: config.warm_days,
             skip_chance: config.skip_chance,
             fast_wood: config.vendor == Vendor::Village,
             drift: config.drift,
             retrain_every: config.retrain_every,
             window: config.window,
+            warm_lessons: config.warm_lessons.name().to_owned(),
         }
     }
 }
@@ -66,6 +75,8 @@ impl Settings {
     pub fn config(&self) -> Config {
         let mut policies = Policy::ALL.into_iter();
         let policy = policies.find(|policy| policy.id() == self.policy);
+        let mut lessons = WarmLessons::ALL.into_iter();
+        let lessons = lessons.find(|lessons| lessons.name() == self.warm_lessons);
         Config {
             seed: self.seed,
             policy: policy.unwrap_or(Policy::Model),
@@ -74,6 +85,7 @@ impl Settings {
             nests: self.nests.min(40),
             min_frail: self.min_frail.clamp(0.0, 1.0),
             care_effect: self.care_effect.clamp(0.0, 1.0),
+            care_spread: self.care_spread.clamp(0.0, 1.0),
             warm_days: self.warm_days.clamp(1.0, 14.0),
             skip_chance: self.skip_chance.clamp(0.0, 1.0),
             vendor: if self.fast_wood {
@@ -84,7 +96,7 @@ impl Settings {
             drift: self.drift.clamp(-5.0, 5.0),
             retrain_every: self.retrain_every,
             window: self.window.clamp(100, 1600),
-            ..Config::default()
+            warm_lessons: lessons.unwrap_or(WarmLessons::Skip),
         }
     }
 }
@@ -105,6 +117,32 @@ pub struct Snapshot {
     coins: Vec<(f64, f64)>,
     /// Eggs hatched, then how often the learner and the model were right about the last ones.
     learning: Vec<(usize, f64, f64)>,
+    care: Vec<Care>,
+}
+
+/// What the hatched eggs say about care for one nest bond.
+#[derive(Serialize)]
+struct Care {
+    bond: &'static str,
+    /// Eggs it learned from.
+    eggs: usize,
+    average: f64,
+    /// The real effect is in here with a chance of 90%.
+    range: (f64, f64),
+    /// The effect in this made-up world. Nobody in the hatchery knows it.
+    really: f64,
+}
+
+/// A line of the log.
+#[derive(Serialize)]
+pub struct Line {
+    /// Its place in the log, which never changes.
+    id: usize,
+    day: f64,
+    egg: Option<u32>,
+    text: String,
+    /// The outcome it mentions.
+    class: Option<usize>,
 }
 
 /// What the overview shows of an egg.
@@ -132,6 +170,11 @@ pub struct EggView {
     shares: Shares,
     shell: &'static str,
     shell_index: usize,
+    bond: &'static str,
+    /// Coins a nest should bring in, for an egg that can still get one.
+    worth: Option<f64>,
+    /// Its own lines in the log, oldest first.
+    story: Vec<Line>,
     known: usize,
     checks: usize,
     nested: bool,
@@ -169,6 +212,16 @@ pub struct Hatchery {
     simulation: Simulation,
 }
 
+fn line((id, entry): (usize, &Entry)) -> Line {
+    Line {
+        id,
+        day: entry.time,
+        egg: entry.egg,
+        text: entry.text(),
+        class: entry.class(),
+    }
+}
+
 fn train(lessons: &[Row]) -> Arc<Ensemble> {
     let mut rng = Rng::new(3);
     Arc::new(Ensemble::fit(lessons, TREES, &Params::STANDARD, &mut rng))
@@ -201,7 +254,7 @@ impl Hatchery {
         let eggs = simulation.eggs.values().map(|egg| SmallEgg {
             id: egg.id,
             nest: egg.nest,
-            shares: *self.shares(egg),
+            shares: *simulation.judged_by(egg),
             progress: egg.progress(simulation.now),
             shell: egg.known[CHECKS] as usize,
         });
@@ -248,6 +301,15 @@ impl Hatchery {
                     ((i + 1) * LESSON, share(0), share(1))
                 })
                 .collect(),
+            care: (NEST_BONDS.iter().zip(&simulation.care).enumerate())
+                .map(|(i, (bond, belief))| Care {
+                    bond,
+                    eggs: belief.eggs,
+                    average: belief.average(),
+                    range: belief.range(),
+                    really: simulation.care_for(i),
+                })
+                .collect(),
         }
     }
 
@@ -255,13 +317,11 @@ impl Hatchery {
         self.simulation.config.policy == Policy::Learner
     }
 
-    /// What the learner thinks if it hands out the nests, or else the model.
-    fn shares<'a>(&self, egg: &'a Egg) -> &'a Shares {
-        if self.by_learner() {
-            egg.learner_shares()
-        } else {
-            egg.shares()
-        }
+    /// The newest lines about a topic, or about everything. The newest comes first.
+    pub fn log(&self, topic: Option<&str>) -> Vec<Line> {
+        let lines = self.simulation.log.iter().enumerate().rev();
+        let wanted = lines.filter(|(_, entry)| topic.is_none_or(|t| entry.topic().id() == t));
+        wanted.take(LINES).map(line).collect()
     }
 
     pub fn egg(&self, id: u32) -> Option<EggView> {
@@ -279,7 +339,7 @@ impl Hatchery {
         Some((&hatchling.egg, Some(hatchling.outcome)))
     }
 
-    /// Asks the one from `shares` about any egg.
+    /// Asks whoever hands out the nests about any egg.
     fn guess(&self, features: &[f64]) -> Shares {
         if self.by_learner() {
             self.simulation.learner.shares(features)
@@ -329,11 +389,21 @@ impl Hatchery {
     fn view(&self, egg: &Egg, outcome: Option<usize>) -> EggView {
         let shell = egg.known[CHECKS] as usize;
         let days_left = egg.arrived + DAYS_TO_HATCH - self.simulation.now;
+        let shares = *self.simulation.judged_by(egg);
         EggView {
             id: egg.id,
-            shares: *self.shares(egg),
+            shares,
             shell: SHELL_PATTERNS[shell],
             shell_index: shell,
+            bond: NEST_BONDS[egg.bond()],
+            worth: (outcome.is_none() && egg.nest.is_none() && days_left >= 1.0).then(|| {
+                let care = self.simulation.expected_care(egg.bond());
+                self.simulation.worth(egg, shares[FRAIL], care)
+            }),
+            story: (self.simulation.log.iter().enumerate())
+                .filter(|(_, entry)| entry.egg == Some(egg.id))
+                .map(line)
+                .collect(),
             known: egg.known[..CHECKS].iter().filter(|v| !v.is_nan()).count(),
             checks: CHECKS,
             nested: egg.nest.is_some(),

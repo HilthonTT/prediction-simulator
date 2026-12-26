@@ -13,21 +13,26 @@ export const SMALL = "text-[13px] leading-relaxed text-faint";
 export function Tabs<T extends string | number>(props: {
   label: string;
   value: T;
-  options: { value: T; name: string }[];
+  options: { value: T; name: string; title?: string }[];
   onChange: (value: T) => void;
+  /** Fills the width, with an equal part for each. */
+  wide?: boolean;
+  /** Goes on in a second row when there is no room. */
+  wrap?: boolean;
 }) {
   return (
     <div
-      className="inline-flex shrink-0 gap-0.5 rounded-pill bg-raised p-1"
+      className={`${props.wide ? "grid auto-cols-fr grid-flow-col" : "inline-flex"} ${props.wrap ? "flex-wrap" : "shrink-0"} gap-0.5 rounded-[18px] bg-raised p-1`}
       role="radiogroup"
       aria-label={props.label}
     >
-      {props.options.map(({ value, name }) => (
+      {props.options.map(({ value, name, title }) => (
         <button
           key={value}
           role="radio"
           aria-checked={value === props.value}
-          className="h-7 rounded-pill px-3.5 text-[13px] whitespace-nowrap text-muted transition-colors duration-150 hover:text-text aria-checked:bg-selected aria-checked:font-medium aria-checked:text-text"
+          title={title}
+          className={`h-7 rounded-pill text-[13px] ${props.wide ? "px-1" : "px-3.5"} whitespace-nowrap text-muted transition-colors duration-150 hover:text-text aria-checked:bg-selected aria-checked:font-medium aria-checked:text-text`}
           onClick={() => props.onChange(value)}
         >
           {name}

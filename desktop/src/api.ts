@@ -39,7 +39,7 @@ export const POLICIES: Record<Policy, { name: string; about: string }> = {
   nobody: { name: "No nests", about: "No egg gets help. Shows what happens without any care." },
   perfect: {
     name: "Perfect",
-    about: "Cheats by knowing every outcome. Shows the best anyone could do.",
+    about: "Cheats by knowing every outcome. Shows the most coins anyone could earn.",
   },
 };
 
@@ -57,6 +57,9 @@ export type Settings = {
   drift: number;
   retrainEvery: number;
   window: number;
+  /** How much better care works for imprinted eggs than for eggs without a bond. */
+  careSpread: number;
+  warmLessons: "skip" | "naive" | "correct";
 };
 
 export const DEFAULTS: Settings = {
@@ -73,7 +76,33 @@ export const DEFAULTS: Settings = {
   drift: 0,
   retrainEvery: 0,
   window: 400,
+  careSpread: 0,
+  warmLessons: "skip",
 };
+
+/** Worlds with their own question. Each one starts from the defaults. */
+export const WORLDS: { name: string; about: string; settings: Partial<Settings> }[] = [
+  {
+    name: "Usual",
+    about: "A nest saves 70% of the frail eggs, whatever their bond.",
+    settings: {},
+  },
+  {
+    name: "Eggs differ",
+    about: "Care helps imprinted eggs a lot, and eggs without a bond hardly. Try the explorer.",
+    settings: { careEffect: 0.3, careSpread: 0.6 },
+  },
+  {
+    name: "Care is useless",
+    about: "Every nest is a waste of wood. Which rule finds out?",
+    settings: { careEffect: 0 },
+  },
+  {
+    name: "Changing",
+    about: "Scores rise by 1 in 100 days, so what the model learned gets old.",
+    settings: { drift: 1 },
+  },
+];
 
 export type SmallEgg = {
   id: number;
@@ -95,6 +124,24 @@ export type Snapshot = {
   newest: { id: number; outcome: number; saved: boolean }[];
   coins: [number, number][];
   learning: [eggs: number, learner: number, model: number][];
+  care: Care[];
+};
+
+/** What the hatched eggs say about care for one nest bond, and what is really true. */
+export type Care = {
+  bond: string;
+  eggs: number;
+  average: number;
+  range: [number, number];
+  really: number;
+};
+
+export type Line = {
+  id: number;
+  day: number;
+  egg: number | null;
+  text: string;
+  class: number | null;
 };
 
 export type EggView = {
@@ -102,6 +149,9 @@ export type EggView = {
   shares: Shares;
   shell: string;
   shellIndex: number;
+  bond: string;
+  worth: number | null;
+  story: Line[];
   known: number;
   checks: number;
   nested: boolean;
@@ -196,6 +246,8 @@ export const api = {
   tick: (days: number) => invoke<Snapshot>("tick", { days }),
   configure: (settings: Settings) => invoke<Snapshot>("configure", { settings }),
   egg: (id: number) => invoke<EggView | null>("egg", { id }),
+  /** The newest lines about a topic, or about everything. */
+  log: (topic: string | null) => invoke<Line[]>("log", { topic }),
   why: (id: number) => invoke<Why | null>("why", { id }),
   /** The guess for an egg if it had these scores. */
   whatIf: (id: number, scores: (number | null)[]) =>

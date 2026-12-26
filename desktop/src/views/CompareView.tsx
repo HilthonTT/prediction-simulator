@@ -1,3 +1,4 @@
+import { Trophy } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   api,
@@ -142,6 +143,7 @@ export function CompareView({ active, settings }: { active: boolean; settings: S
             measure={measure}
             onMeasure={setMeasure}
             careEffect={tested!.careEffect}
+            careSpread={tested!.careSpread}
           />
         )}
       </Page>
@@ -156,6 +158,7 @@ function Answer(props: {
   measure: Measure;
   onMeasure: (measure: Measure) => void;
   careEffect: number;
+  careSpread: number;
 }) {
   const { rules, nests, measure } = props;
   const counts = [...new Set(rules.map((rule) => rule.nests))];
@@ -169,14 +172,31 @@ function Answer(props: {
     : model[0] > random[0]
       ? `The model saves ${(model[0] / Math.max(random[0], 0.1)).toFixed(1)} times as many eggs as picking at random.`
       : "Picking at random saves more eggs than the model.";
+  const real = RULES.filter((policy) => policy !== "perfect");
+  const best = real.reduce((a, b) => (find(b).gain[0] > find(a).gain[0] ? b : a));
+  const coins = find(best).gain;
+  const close = real.filter(
+    (policy) => policy !== best && coins[0] - find(policy).gain[0] < coins[1],
+  );
   const shown = RULES.map((policy) => ({ policy, value: find(policy)[measure] }));
+  const top = Math.max(...real.map((policy) => find(policy)[measure][0]));
   const most = Math.max(...shown.map(({ value }) => Math.abs(value[0])), 0.1);
   const negative = shown.some(({ value }) => value[0] < 0);
 
   return (
     <>
       <section className={`${CARD} grid gap-5`}>
-        <h2 className="text-xl font-semibold tracking-tight">{verdict}</h2>
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight">{verdict}</h2>
+          <p className="mt-1 text-muted">
+            {coins[0] <= coins[1]
+              ? "No rule clearly earns back its firewood here."
+              : `${POLICIES[best].name} earns the most: ${short(coins[0])} coins a day more than without nests.`}
+            {coins[0] > coins[1] && close.length > 0 && (
+              <> Too close to call: {close.map((policy) => POLICIES[policy].name).join(", ")}.</>
+            )}
+          </p>
+        </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 text-muted">
             With
@@ -203,14 +223,18 @@ function Answer(props: {
             const width = `${(Math.abs(value[0]) / most) * (negative ? 50 : 100)}%`;
             const side = value[0] < 0 ? { right: "50%" } : { left: negative ? "50%" : 0 };
             const model = policy === "model";
+            const among = policy !== "perfect" && top - value[0] < value[1];
             return (
               <div
                 key={policy}
                 title={POLICIES[policy].about}
-                className="grid grid-cols-[90px_1fr_90px] items-center gap-4"
+                className="grid grid-cols-[110px_1fr_90px] items-center gap-4"
               >
-                <span className={model ? "font-medium" : "text-muted"}>
+                <span className={`flex items-center gap-2 ${model ? "font-medium" : "text-muted"}`}>
                   {POLICIES[policy].name}
+                  {among && (
+                    <Trophy size={14} className="text-accent-fg" aria-label="Among the best" />
+                  )}
                 </span>
                 <div className="relative h-5">
                   <div
@@ -244,8 +268,9 @@ function Answer(props: {
           }))}
         />
         <p className={`mt-4 ${SMALL}`}>
-          This assumes a warm nest saves {percent(props.careEffect)} of the frail eggs. The data
-          cannot confirm that number. Change it under Settings in the hatchery.
+          This assumes a warm nest saves {percent(props.careEffect)} of the frail eggs
+          {props.careSpread > 0 && ", more if they have a strong nest bond"}. The data cannot
+          confirm that number. Change it under Settings in the hatchery.
         </p>
       </section>
       <details className={CARD}>
