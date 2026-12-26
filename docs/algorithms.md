@@ -334,6 +334,28 @@ Two things stand out:
 - **A model is worth most when nests are scarce.** With 30 nests there is room for nearly every egg. Then even random picks save more eggs than the model, which skips every egg below 40%. The model still earns more, as it burns less wood.
 - **The rule matters as much as the model.** In a first version eggs kept their nest until they hatched. The same model then saved 10.3 eggs per 100 instead of 16.8, because warm eggs kept others out.
 
+## Trying other assumptions
+
+`src/sim/sweep.rs`
+
+The care effect of 70% is made up, so it is worth knowing what happens with another number. A **parameter sweep** runs the whole comparison again for many care effects and drifts. `cargo run --release -- sweep` prints the best rule for each pair, and saves every rule to `output/sweep.csv`.
+
+The rule that gains the most coins a day, with 10 nests and 20 runs of 300 days:
+
+| Frail eggs saved by care | Stable scores | Scores rise by 1 in 100 days | Scores rise by 2 in 100 days |
+| ---: | --- | --- | --- |
+| 10 to 30% | No warm nests | No warm nests | No warm nests |
+| 40% | Retrained model ~ 5.1 | Retrained model 6.0 | Retrained model 3.0 |
+| 50% | Model picks ~ 16.3 | Retrained model 14.9 | Retrained model 9.8 |
+| 70% | Model picks ~ 38.7 | Retrained model 33.1 | Retrained model 23.3 |
+| 90% | Model picks 59.4 | Retrained model 50.1 | Retrained model ~ 36.0 |
+| 100% | Model picks 70.2 | Retrained model 59.2 | Learner picks ~ 43.0 |
+
+- **Winners are compared run by run.** Two rules meet the same eggs, so the difference per run says more than two separate averages. A ~ means that another rule may be just as good, as the lead over it is within the margin.
+- **Nests pay off from about 35%.** Below that, every rule spends more on wood than the saved eggs bring in.
+- **The model does not know how well care works.** It gives a nest to any egg with at least 40% for Frail. At 30% care that loses money, though perfect knowledge would still gain 6.2 coins a day.
+- **Some winners are luck.** With hundreds of comparisons at 95% certainty, a few are wrong. Trust a region of the table, not one place in it.
+
 ## What this cannot tell you
 
 - The data has no eggs that got care. How well a nest works, its prices and its wages are made up. The experiment compares rules *under those assumptions*.
