@@ -9,7 +9,9 @@ use std::{
     str::FromStr,
 };
 
-pub const COMMANDS: [&str; 6] = ["predict", "why", "simulate", "evaluate", "watch", "help"];
+pub const COMMANDS: [&str; 7] = [
+    "predict", "why", "simulate", "sweep", "evaluate", "watch", "help",
+];
 
 pub const HELP: &str = "\
 Predicts how dragon eggs hatch, and simulates decisions based on that.
@@ -20,6 +22,7 @@ Use: cargo run --release -- COMMAND
   why EGG             show what led to the prediction of an egg
   why EGG NAME=VALUE  the same, if the egg had another score or trait
   simulate            compare the rules for handing out warm nests
+  sweep               find out when each rule is the best one (takes minutes)
   evaluate            compare the models with cross-validation (takes a moment)
   watch               watch the forest grow in the terminal (Linux and macOS)
   help                show this
@@ -34,13 +37,19 @@ Options for simulate
   --retrain 30        days between two trainings of the retrained model
   --window 400        newest eggs each of those trainings looks at
 
+Options for sweep, on top of those for simulate
+  --care 10,30,50     care effects to try, in percent
+  --drift 0,0.5,1     drifts to try
+  --nests 10          one number of warm nests
+
 Options for every command
   --data FOLDER       where the eggs are (data/dragons)
 
 Examples
   why 7003
   why 7003 heartbeat-rhythm=4 shell-pattern=cracked
-  simulate --nests 10 --drift 1 --days 300";
+  simulate --nests 10 --drift 1 --days 300
+  sweep --care 20,40,60 --drift 0,1 --runs 10";
 
 /// The words and options after the name of the program.
 #[derive(Debug, Default)]

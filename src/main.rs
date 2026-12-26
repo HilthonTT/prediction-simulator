@@ -1,5 +1,6 @@
 mod cli;
 mod simulate;
+mod sweep;
 mod tui;
 mod why;
 
@@ -39,6 +40,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         "simulate" => Some(simulate::plan(&mut args)?),
         _ => None,
     };
+    let sweep = match args.command.as_str() {
+        "sweep" => Some(sweep::plan(&mut args)?),
+        _ => None,
+    };
     args.done(if args.command == "why" { usize::MAX } else { 0 })?;
     let hatchery = data::load(&folder).map_err(|error| {
         format!("{error}\nStart it in the project folder, or point to the eggs with --data.")
@@ -54,6 +59,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             simulate::run(&hatchery, TREES, &PARAMS, plan.expect("made above"));
             Ok(())
         }
+        "sweep" => sweep::run(&hatchery, TREES, &PARAMS, &sweep.expect("made above")),
         "evaluate" => {
             evaluate::run(&hatchery, TREES, &PARAMS, cli::progress);
             Ok(())
