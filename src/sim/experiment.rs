@@ -71,6 +71,8 @@ pub struct Outcome {
     pub profit: Estimate,
     /// Profit a day on top of having no warm nests, for the same eggs.
     pub gain: Estimate,
+    /// The gain of every run. The same place in another rule's list had the same eggs.
+    pub gains: Vec<f64>,
     /// Eggs saved out of 100 hatched.
     pub saved: Estimate,
     /// Share of the nests that went to eggs that were really frail.
@@ -171,6 +173,7 @@ impl Plan {
                     nests: self.nests[group / Policy::ALL.len()],
                     profit: column(0),
                     gain: Estimate::of(&gains),
+                    gains,
                     saved: column(1),
                     well_used: column(2),
                 }

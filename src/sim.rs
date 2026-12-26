@@ -4,3 +4,4 @@ pub mod experiment;
 pub mod generator;
 pub mod hatchery;
 pub mod queue;
+pub mod sweep;
