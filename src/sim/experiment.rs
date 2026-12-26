@@ -4,7 +4,12 @@ use super::{
     generator::Generator,
     hatchery::{Config, Policy, Simulation},
 };
-use crate::ensemble::Ensemble;
+use crate::{
+    data::Row,
+    ensemble::{Ensemble, TREES},
+    rng::Rng,
+    tree::Params,
+};
 use std::{
     sync::{
         Arc, Mutex,
@@ -12,6 +17,20 @@ use std::{
     },
     thread,
 };
+
+/// Days between two trainings of the retrained model, if the config does not say.
+const RETRAIN_EVERY: usize = 30;
+
+/// Runs a hatchery, and trains its model again whenever that is due.
+pub fn run_days(sim: &mut Simulation, days: f64) {
+    sim.advance_to(days);
+    while let Some(lessons) = sim.lessons() {
+        let mut rng = Rng::new(3);
+        let model = Ensemble::fit(&lessons, TREES, &Params::STANDARD, &mut rng);
+        sim.trained(Arc::new(model));
+        sim.advance_to(days);
+    }
+}
 
 #[derive(Clone)]
 pub struct Plan {
@@ -75,6 +94,7 @@ impl Plan {
         &self,
         generator: &Arc<Generator>,
         model: &Arc<Ensemble>,
+        lessons: &[Row],
         progress: &Progress,
     ) -> Option<Vec<Outcome>> {
         let results: Mutex<Vec<Option<[f64; 3]>>> = Mutex::new(vec![None; self.runs()]);
@@ -89,7 +109,7 @@ impl Plan {
                         if run >= self.runs() || progress.stop.load(Ordering::Relaxed) {
                             return;
                         }
-                        let result = self.run_once(run, generator, model);
+                        let result = self.run_once(run, generator, model, lessons);
                         results.lock().unwrap()[run] = Some(result);
                         progress.done.fetch_add(1, Ordering::Relaxed);
                     }
@@ -102,18 +122,30 @@ impl Plan {
     }
 
     /// Every run has its own policy, number of nests and seed.
-    fn run_once(&self, run: usize, generator: &Arc<Generator>, model: &Arc<Ensemble>) -> [f64; 3] {
+    fn run_once(
+        &self,
+        run: usize,
+        generator: &Arc<Generator>,
+        model: &Arc<Ensemble>,
+        lessons: &[Row],
+    ) -> [f64; 3] {
         let group = run / self.repeats;
+        let policy = Policy::ALL[group % Policy::ALL.len()];
+        let retrain_every = match (policy, self.config.retrain_every) {
+            (Policy::Retrained, 0) => RETRAIN_EVERY,
+            (Policy::Retrained, days) => days,
+            _ => 0,
+        };
         let config = Config {
-            policy: Policy::ALL[group % Policy::ALL.len()],
+            policy,
             nests: self.nests[group / Policy::ALL.len()],
             seed: 1000 + (run % self.repeats) as u32,
-            retrain_every: 0, // training again for every run would take hours
+            retrain_every,
             ..self.config.clone()
         };
-        let mut sim = Simulation::new(config, generator.clone(), model.clone(), &[]);
+        let mut sim = Simulation::new(config, generator.clone(), model.clone(), lessons);
         let start = sim.money;
-        sim.advance_to(self.days as f64);
+        run_days(&mut sim, self.days as f64);
 
         let hatched: usize = sim.totals.hatched.iter().sum();
         [
@@ -150,6 +182,28 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data;
+
+    #[test]
+    fn training_again_helps_when_scores_change() {
+        let rows = data::load("data/dragons").unwrap().hatched;
+        let params = Params::STANDARD;
+        let model = Arc::new(Ensemble::fit(&rows, 30, &params, &mut Rng::new(7)));
+        let generator = Arc::new(Generator::fit(&rows));
+        let saved = |policy, retrain_every| {
+            let config = Config {
+                policy,
+                retrain_every,
+                drift: 1.0,
+                ..Config::default()
+            };
+            let mut sim = Simulation::new(config, generator.clone(), model.clone(), &rows);
+            run_days(&mut sim, 300.0);
+            assert_eq!(sim.now, 300.0);
+            sim.totals.saved
+        };
+        assert!(saved(Policy::Retrained, 30) > saved(Policy::Model, 0));
+    }
 
     #[test]
     fn margin_shrinks_with_more_values() {
