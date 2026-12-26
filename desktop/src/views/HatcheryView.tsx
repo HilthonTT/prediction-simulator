@@ -196,10 +196,10 @@ export function HatcheryView({ active, settings, onSettings }: Props) {
               <Tabs
                 label="Who gets the warm nests"
                 value={settings.policy}
-                options={Object.entries(POLICIES).map(([value, { name }]) => ({
-                  value: value as Policy,
-                  name,
-                }))}
+                // "Train again every" already does this here, for any rule.
+                options={Object.entries(POLICIES)
+                  .filter(([value]) => value !== "retrained")
+                  .map(([value, { name }]) => ({ value: value as Policy, name }))}
                 onChange={choose}
               />
             </div>
@@ -681,6 +681,15 @@ function SettingsPanel(props: {
           step={5}
           format={(days) => (days ? `${days} days` : "never")}
           onChange={(retrainEvery) => set({ retrainEvery })}
+        />
+        <Slider
+          label="Eggs to learn from"
+          hint="The newest ones. Fewer follow changing scores faster, more are steadier."
+          value={settings.window}
+          min={100}
+          max={1600}
+          step={100}
+          onChange={(window) => set({ window })}
         />
         <label className="flex gap-3">
           <input

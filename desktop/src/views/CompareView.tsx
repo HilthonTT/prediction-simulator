@@ -17,7 +17,7 @@ const LENGTHS = [
   { value: 80, name: "Precise" },
 ];
 const DAYS = 120;
-const RULES: Policy[] = ["perfect", "model", "learner", "random", "oldest"];
+const RULES: Policy[] = ["perfect", "model", "retrained", "learner", "random", "oldest"];
 
 const MEASURES = {
   saved: { name: "Eggs saved", title: "Frail eggs saved, out of every 100 hatched" },
@@ -28,6 +28,7 @@ type Measure = keyof typeof MEASURES;
 /** The model stands out, the others stay grey. Outcome colors would mean something else. */
 const STYLES: Record<Policy, { color: string; dash?: string; width: number }> = {
   model: { color: "var(--accent-line)", width: 3.5 },
+  retrained: { color: "var(--accent-line)", width: 1.5 },
   learner: { color: "var(--accent-line)", dash: "6 5", width: 2.5 },
   perfect: { color: "var(--text)", dash: "6 5", width: 2 },
   random: { color: "var(--faint)", width: 2 },
@@ -53,7 +54,7 @@ export function CompareView({ active, settings }: { active: boolean; settings: S
 
   const run = async () => {
     setProgress(0);
-    setRuns(repeats * 36);
+    setRuns(repeats * 42);
     const answer = await api.compare(settings, repeats, DAYS);
     if (answer) {
       setRules(answer);
@@ -79,7 +80,7 @@ export function CompareView({ active, settings }: { active: boolean; settings: S
     return () => clearInterval(timer);
   }, [running]);
 
-  const { policy: _, nests: __, seed: ___, retrainEvery: ____, ...now } = settings;
+  const { policy: _, nests: __, seed: ___, ...now } = settings;
   const changed =
     tested !== null &&
     Object.entries(now).some(([key, value]) => tested[key as keyof Settings] !== value);

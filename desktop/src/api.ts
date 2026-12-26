@@ -2,13 +2,17 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type Shares = [number, number, number];
-export type Policy = "model" | "learner" | "random" | "oldest" | "nobody" | "perfect";
+export type Policy = "model" | "retrained" | "learner" | "random" | "oldest" | "nobody" | "perfect";
 
 export const CLASSES = ["Thriving", "Frail", "Dormant"] as const;
 export const COLORS = ["var(--thriving)", "var(--frail)", "var(--dormant)"] as const;
 
 export const POLICIES: Record<Policy, { name: string; about: string }> = {
   model: { name: "The model", about: "The model picks the eggs that most likely turn out frail." },
+  retrained: {
+    name: "Retrained",
+    about: "The model, but trained again and again on the newest eggs.",
+  },
   learner: {
     name: "The learner",
     about: "A neural network that starts knowing nothing, and learns from every egg that hatches.",
@@ -35,6 +39,7 @@ export type Settings = {
   fastWood: boolean;
   drift: number;
   retrainEvery: number;
+  window: number;
 };
 
 export const DEFAULTS: Settings = {
@@ -50,6 +55,7 @@ export const DEFAULTS: Settings = {
   fastWood: false,
   drift: 0,
   retrainEvery: 0,
+  window: 400,
 };
 
 export type SmallEgg = {
