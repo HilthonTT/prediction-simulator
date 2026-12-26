@@ -37,6 +37,8 @@ pub enum Policy {
     Random,
     Oldest,
     Model,
+    /// The same, but trained again and again on the newest eggs.
+    Retrained,
     /// A neural network that starts knowing nothing, and learns from every egg that hatches.
     Learner,
     /// Knows the real outcome of every egg. Shows the most a model could do.
@@ -44,11 +46,12 @@ pub enum Policy {
 }
 
 impl Policy {
-    pub const ALL: [Policy; 6] = [
+    pub const ALL: [Policy; 7] = [
         Policy::Nobody,
         Policy::Random,
         Policy::Oldest,
         Policy::Model,
+        Policy::Retrained,
         Policy::Learner,
         Policy::Perfect,
     ];
@@ -59,6 +62,7 @@ impl Policy {
             Policy::Random => "Random eggs",
             Policy::Oldest => "Oldest eggs first",
             Policy::Model => "Model picks",
+            Policy::Retrained => "Retrained model",
             Policy::Learner => "Learner picks",
             Policy::Perfect => "Perfect knowledge",
         }
@@ -118,6 +122,8 @@ pub struct Config {
     pub drift: f64,
     /// Days between two trainings with the newest eggs, or 0 for never.
     pub retrain_every: usize,
+    /// How many of the newest eggs a training looks at. Fewer follow a changing world faster.
+    pub window: usize,
 }
 
 impl Default for Config {
@@ -135,6 +141,7 @@ impl Default for Config {
             vendor: Vendor::Caravan,
             drift: 0.0,
             retrain_every: 0,
+            window: 400,
         }
     }
 }
@@ -274,7 +281,10 @@ impl Simulation {
             hatchlings: Vec::new(),
             days: Vec::new(),
             totals: Totals::default(),
-            lessons: lessons.iter().cloned().collect(),
+            lessons: lessons[lessons.len().saturating_sub(config.window)..]
+                .iter()
+                .cloned()
+                .collect(),
             retrain_due: false,
             trainings: 0,
             next_id: 1,
@@ -454,7 +464,9 @@ impl Simulation {
             // Care changes outcomes, so only eggs without it show what the scores mean.
             let row = (self.model.filled(&egg.known), outcome);
             self.lessons.push_back(row);
-            self.lessons.pop_front();
+            while self.lessons.len() > self.config.window {
+                self.lessons.pop_front();
+            }
         }
         self.hatchlings.push(Hatchling {
             egg,
@@ -557,7 +569,7 @@ impl Simulation {
             Policy::Random if free.is_empty() => None,
             Policy::Random => Some(free[self.policy_rng.below(free.len())].id),
             Policy::Oldest => free.first().map(|egg| egg.id),
-            Policy::Model => best(&|egg| {
+            Policy::Model | Policy::Retrained => best(&|egg| {
                 let frail = egg.shares()[FRAIL];
                 if frail < self.config.min_frail {
                     return 0.0;
@@ -616,7 +628,7 @@ mod tests {
         };
         assert!(sims.iter().all(|sim| fates(sim) == fates(&sims[0])));
 
-        let [nobody, random, _, chosen, learner, perfect] = sims.map(|sim| sim.totals.saved);
+        let [nobody, random, _, chosen, _, learner, perfect] = sims.map(|sim| sim.totals.saved);
         assert_eq!(nobody, 0);
         assert!(random < chosen && chosen <= perfect);
         assert!(random < learner && learner <= perfect);
@@ -661,7 +673,7 @@ mod tests {
         sim.advance_to(50.0);
         assert_eq!(sim.now, 20.0);
         let lessons = sim.lessons().unwrap();
-        assert_eq!(lessons.len(), rows.len());
+        assert_eq!(lessons.len(), sim.config.window);
         assert!(
             lessons
                 .iter()
